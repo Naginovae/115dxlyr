@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>史诗之路 · GM 管理台</title>
+<link rel="stylesheet" href="/gm.css">
+<script defer src="/gm.js"></script>
+</head>
+<body>
+<aside>
+ <div class="brand"><svg viewBox="0 0 48 48" width="43" height="43" aria-hidden="true"><path fill="#cefee7" d="M24 1 42 16 35 36 24 46 13 36 6 16Z"/><path fill="#52ccac" d="m24 1 8 16-8 29-8-29z"/><path fill="#26977f" d="M6 16h10l8 30-11-10zM42 16H32L24 46l11-10z"/><path fill="#f1f6cd" d="m24 4 5 13-5 14-5-14z"/><path fill="#92ebca" d="m6 16 18-15-8 16z"/></svg>
+ <div>史诗之路<small>GM CONSOLE</small></div></div>
+ <div class="navtitle">管理菜单</div>
+ <nav id="nav">
+  <button data-view="home" class="active"><i data-i="home"></i>角色总览</button>
+  <button data-view="give"><i data-i="gift"></i>物品发放</button>
+  <button data-view="bag"><i data-i="bag"></i>背包与穿戴</button>
+  <button data-view="task"><i data-i="book"></i>任务进度</button>
+  <button data-view="logs"><i data-i="clock"></i>操作记录</button>
+  <button id="version18"><i data-i="bag"></i>V1.8 管理界面</button>
+ </nav>
+ <div class="sidefoot"><div class="local"><span class="dot"></span> 本地服务 <b id="status">连接中</b></div>
+ <button id="stop"><i data-i="power"></i>关闭 GM 工具</button></div>
+</aside>
+<div class="workspace">
+ <header><div class="crumb">GM 管理台 <span> / </span> <strong id="heading">角色总览</strong></div>
+ <div class="controls">
+ <label class="target"><i data-i="user"></i><select id="role" aria-label="当前角色"></select></label>
+ <button id="refresh" title="刷新数据" aria-label="刷新数据"><i data-i="refresh"></i></button>
+ <button id="backup"><i data-i="save"></i>备份存档</button>
+ </div></header>
+ <main>
+ <div id="targetSave" hidden></div>
+ <div id="fatal" hidden></div>
+ <div id="root" hidden>
+ <section id="home" class="view">
+  <div class="hero">
+   <svg class="scene" viewBox="0 0 960 205" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
+    <defs>
+     <linearGradient id="sky"><stop stop-color="#152d37"/><stop offset=".67" stop-color="#215255"/><stop offset="1" stop-color="#347772"/></linearGradient>
+     <linearGradient id="blade" x2="1" y2=".1"><stop stop-color="#b6d5d7"/><stop offset=".48" stop-color="#eaffff"/><stop offset=".52" stop-color="#71a1a3"/><stop offset="1" stop-color="#c2ece6"/></linearGradient>
+     <radialGradient id="light"><stop stop-color="#bdffdc" stop-opacity=".39"/><stop offset="1" stop-color="#87d7c2" stop-opacity="0"/></radialGradient>
+     <path id="star" d="M0-6 1-1 6 0 1 1 0 6-1 1-6 0-1-1Z"/>
+    </defs>
+    <rect width="960" height="205" fill="url(#sky)"/>
+    <circle cx="745" cy="105" r="215" fill="url(#light)"/>
+    <g stroke="#c7efd0" stroke-width=".8" fill="none" opacity=".43">
+     <circle cx="743" cy="110" r="93"/><circle cx="743" cy="110" r="87" stroke-dasharray="1 6"/>
+     <circle cx="743" cy="110" r="70"/><path d="M743 4 849 110 743 216 637 110Z M743 24 829 110 743 196 657 110Z"/>
+     <path d="M492 118 674 64 889 109 960 62M537 45 656 140 836 109 912 17" opacity=".45"/>
+    </g>
+    <g fill="#f4e6aa"><use href="#star" x="532" y="46"/><use href="#star" x="643" y="110"/><use href="#star" x="840" y="110"/><use href="#star" x="886" y="54"/><use href="#star" x="780" y="32"/><use href="#star" x="592" y="127"/></g>
+    <g fill="#d8fff1" opacity=".65"><circle cx="444" cy="90" r="1"/><circle cx="690" cy="29" r="2"/><circle cx="871" cy="22" r="1"/><circle cx="603" cy="38" r="1.5"/><circle cx="932" cy="49" r="2"/><circle cx="805" cy="91" r="1.5"/></g>
+    <path fill="#508c86" opacity=".4" d="M305 205 487 124 520 137 581 106 616 136 699 118 799 167 923 81 960 117V205Z"/>
+    <path fill="#326763" d="M400 205 557 149 585 163 621 134 677 167 710 144 813 177 886 123 913 131 960 94V205Z"/>
+    <path fill="#224a4a" d="M330 205 490 169 541 180 622 150 680 178 778 162 826 172 903 138 960 142V205Z"/>
+    <g transform="translate(746 94) rotate(22)">
+     <path fill="url(#blade)" d="m-8-10-6 21 9 93 5 10 5-10 9-93-6-21z"/>
+     <path fill="#f7d28d" d="m0-80 8 10-4 8h-8l-4-8z"/>
+     <path stroke="#cb9957" stroke-width="2" fill="#163638" d="M-5-62H5V-18H-5Z"/>
+     <path stroke="#ffe2a7" stroke-width="2" d="m-5-59 10 5-10 5 10 5-10 5 10 5-10 5 10 5" fill="none"/>
+     <path fill="#dba95b" d="m-51-36 19 10 24 3 8-12 8 12 24-3 19-10-9 17-27 10-15 24-15-24-27-10z"/>
+     <path fill="#ffe4a1" d="m-51-36 18 9 25 4 8-12 8 12 24-3 19-10-16 16-26 3-9 22-9-22-26-3z"/>
+     <path fill="#0a6154" stroke="#fff0c2" stroke-width="2" d="m0-30 10 13L0 0l-10-17z"/>
+     <path fill="#7cf6d1" d="M0-27 7-17 0-5Z"/>
+    </g>
+    <path fill="#153436" d="m445 205 82-14 86 5 43-17 29 1 29-10 30 10 26 1 22 12 104-18 64-23v53Z"/>
+    <path fill="#326963" d="m656 179 29 1 29-10 30 10-17-1-20 4-19 9z"/>
+   </svg>
+   <div class="herotext"><div class="over">当前角色</div><div class="roleline"><h1 id="heroName"></h1><span id="level"></span></div><div id="heroDesc"></div></div>
+   <span id="permanent" class="policy"></span>
+  </div>
+  <div id="metrics" class="panel metrics"></div>
+  <div class="pair">
+   <article class="panel">
+    <h2><i data-i="wallet"></i>货币发放</h2>
+    <div class="seg" id="currency"><button data-c="gold" class="on">金币</button><button data-c="cera">点券</button></div>
+    <label class="field">发放数量<input type="number" id="amount" min="1" max="2147483647" placeholder="输入正整数"></label>
+    <div class="preset" id="quick"></div>
+    <div class="bottom"><small id="walletHint"></small><button class="primary" id="pay">发放金币</button></div>
+   </article>
+   <article class="panel">
+    <h2><i data-i="arrow"></i>角色成长</h2>
+    <div class="line"><span>目标等级</span><small id="xp"></small></div>
+    <div class="inline"><input id="targetLevel" aria-label="目标等级" type="number" min="2" max="115"><button id="maxLevel">设为 115</button><button id="levelUp" class="primary">提升等级</button></div>
+    <small id="levelHint"></small>
+    <div class="fatigue"><div><b>疲劳值</b> <small id="fatigueText"></small><progress id="energy"></progress></div><button id="restore">恢复满值</button></div>
+   </article>
+  </div>
+  <article class="panel recent"><div class="line"><h2><i data-i="clock"></i>最近操作</h2><button id="allHistory" class="textbtn">查看全部 →</button></div><div id="recent"></div></article>
+ </section>
+ <section id="give" class="view" hidden>
+  <div class="pagehead"><h1>物品发放</h1><small id="counts"></small></div>
+  <div class="givegrid"><article class="panel">
+   <form id="search" class="inline"><input type="search" placeholder="物品名、类别或精确编号" id="query" maxlength="100" aria-label="搜索物品"><button class="primary"><i data-i="search"></i>搜索</button></form>
+   <div class="filters family">
+    <select id="mode" aria-label="物品分类">
+     <option value="">全部分类</option>
+     <optgroup label="装备"><option value="equipment">全部装备</option><option value="weapon">武器</option><option value="armor">防具</option><option value="jewelry">首饰</option><option value="special">特殊装备</option><option value="title">称号</option></optgroup>
+     <optgroup label="其他物品"><option value="avatar">装扮</option><option value="pet">宠物</option><option value="package">礼包</option><option value="material">材料</option><option value="consumable">消耗品</option><option value="stackable">可堆叠</option></optgroup>
+    </select>
+    <select id="part" aria-label="细分类别"></select>
+    <select id="fabric" aria-label="防具材质" hidden><option value="">全部材质</option></select>
+    <select id="job" aria-label="适用职业"><option value="">全部职业</option></select>
+   </div>
+   <div class="filters criteria">
+    <input id="itemLevel" type="number" placeholder="等级" min="0" max="115" aria-label="物品等级">
+    <select id="rarity" aria-label="稀有度"><option value="">全部稀有度</option></select>
+    <label><input type="checkbox" id="eligible" checked> 可发放</label>
+    <button id="reset" class="textbtn">重置</button>
+   </div>
+   <div id="list" class="list"></div><div class="pager"><button id="prev">上一页</button><small id="page" aria-live="polite"></small><button id="next">下一页</button></div>
+  </article>
+  <article class="panel basket"><div class="line"><h2><i data-i="gift"></i>发放清单</h2><button class="textbtn" id="clear">清空</button></div><div id="receiver"></div>
+   <label id="deliveryField" class="field" hidden>投递方式<select id="delivery" autocomplete="off"><option value="bag">直接发至背包</option><option value="mail">发送至角色邮箱</option></select></label>
+   <div id="chosen"></div><div id="legacy" hidden><textarea id="body" maxlength="200" aria-label="邮件正文">请领取附件中的道具。</textarea></div>
+   <button id="deliver" class="primary wide">确认发放</button><small id="giveHint"></small>
+  </article></div>
+ </section>
+<section id="bag" class="view" hidden><div class="pagehead"><h1>背包与穿戴</h1><small id="bagCount"></small></div><article class="panel"><div class="inline"><div class="seg" id="spaces"><button data-space="3" class="on">已穿戴</button><button data-space="0">主背包</button><button data-space="1">装扮</button><button data-space="7">宠物栏</button><button data-space="all">全部</button></div><input id="bagSearch" type="search" placeholder="名称或编号" aria-label="筛选背包"></div><div id="bagRows"></div></article></section>
+ <section id="task" class="view" hidden><div class="pagehead"><h1>任务进度</h1><small id="taskCount"></small></div><article class="panel"><h2><i data-i="book"></i>进行中的任务</h2><div id="questRows"></div><small>部分原名缺失时，显示任务类型与目标。此处只查看进度。</small></article></section>
+ <section id="logs" class="view" hidden><div class="pagehead"><h1>操作记录</h1><small>全部角色 · 最近 50 笔</small></div><article class="panel"><div id="allLogs"></div></article></section>
+ <footer><i data-i="info"></i>修改前请先退到角色选择界面，完成后重新进入角色。每次写入前自动备份存档。</footer>
+ </div>
+ </main>
+</div>
+<dialog id="confirm"><form method="dialog"><h2 id="title"></h2><div id="summary"></div><small id="tip"></small><div class="actions"><button value="cancel" autofocus>取消</button><button value="ok" class="primary" id="ok">确认</button></div></form></dialog>
+<div id="toast" role="status" hidden></div>
+</body></html>

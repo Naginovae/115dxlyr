@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>角色工具 · 史诗之路 GM V1.8</title>
+  <link rel="stylesheet" href="gm.css">
+  <script defer src="gm.js"></script>
+</head>
+<body>
+<header class="tool-header">
+  <h1>角色工具 <small>V1.8</small></h1>
+  <div class="header-actions">
+    <label>角色 <select id="tool-character" aria-label="当前角色"><option>暂无角色</option></select></label>
+    <span id="status" class="status" role="status">连接中…</span>
+    <a href="/">返回原版 GM</a>
+    <button id="refresh" type="button">刷新</button>
+  </div>
+</header>
+<nav class="tool-navigation tabs" aria-label="工具功能" id="tools">
+  <button data-page="overview" class="active">角色属性</button>
+  <button data-page="inventory">背包与装备</button>
+  <button data-page="give">发放装备</button>
+  <button data-page="stackables">发放物品</button>
+  <button data-page="mail">邮件管理</button>
+  <button id="cart-open" hidden>发放清单</button>
+</nav>
+<main id="workspace">
+ <aside><div class="side-card">
+   <div class="panel-title">账号与角色</div>
+   <input id="search" type="search" placeholder="搜索角色名 / 账号 ID" aria-label="搜索角色">
+   <ul id="characters" class="char-list"></ul>
+   <div id="save" class="hint"></div>
+ </div></aside>
+ <section id="detail" class="action-panel">
+  <h2 id="selected">请选择角色</h2>
+  <p id="fatal" role="alert"></p>
+  <div id="content" hidden>
+    <section data-panel="overview">
+      <div class="cards">
+        <form id="level-form" class="side-card">
+          <h3>角色等级</h3><strong id="level-current"></strong><p id="level-hint" class="hint"></p>
+          <label>目标等级<input id="level" type="number" min="2" max="115" required></label>
+          <button type="submit">提升等级</button>
+        </form>
+        <form id="gold-form" class="side-card">
+          <h3>角色金币</h3><strong id="gold-current"></strong><p class="hint">金币直接发至当前角色钱包。</p>
+          <label>增加金币<input id="gold" placeholder="输入增加的数量" type="number" min="1" required></label>
+          <button type="submit">发放金币</button>
+        </form>
+        <form id="cera-form" class="side-card">
+          <h3>点券</h3><strong id="cera-current"></strong><p id="cera-hint" class="hint"></p>
+          <label>增加点券<input id="cera" placeholder="输入增加的数量" type="number" min="1" required></label>
+          <button type="submit">发放点券</button>
+        </form>
+        <div class="side-card">
+          <h3>剩余疲劳</h3><strong id="fatigue-current"></strong>
+          <p class="hint">恢复当前角色的疲劳值。</p>
+          <progress id="fatigue"></progress>
+          <button type="button" id="restore">恢复疲劳</button>
+        </div>
+      </div>
+      <p id="save-note" class="hint"></p>
+    </section>
+    <section data-panel="inventory" hidden class="inventory-manager">
+      <div class="inventory-heading"><div><h3>角色背包</h3><p id="inventory-summary" class="hint" role="status"></p></div>
+        <button id="inventory-refresh" type="button">刷新背包</button></div>
+      <div id="inventory-wallet" class="inventory-wallet"></div>
+      <nav id="inventory-groups" class="inventory-groups" aria-label="背包分区"></nav>
+      <div class="inventory-toolbar">
+        <input id="inventory-query" type="search" placeholder="搜索物品名称或 ID" aria-label="搜索背包物品">
+        <button id="inventory-clear" type="button" class="secondary">清空</button>
+        <div class="inventory-view-switch" aria-label="背包展示方式">
+          <button type="button" data-layout="grid" aria-pressed="true">网格</button>
+          <button type="button" data-layout="list" aria-pressed="false">列表</button>
+        </div>
+      </div>
+      <div class="inventory-board">
+        <div id="inventory-grid" class="inventory-grid" aria-label="背包物品"></div>
+        <aside id="inventory-detail" class="inventory-detail" aria-label="所选物品详情"></aside>
+      </div>
+    </section>
+    <section data-panel="give" id="catalog" hidden>
+      <form id="item-search" class="row">
+        <input id="item-query" type="text" maxlength="120" placeholder="物品名或 ID (回车搜索)" aria-label="物品名称或 ID" autocomplete="off">
+        <label id="level-filter">Lv <input id="item-level" type="number" min="0" max="115" placeholder="等级" class="level-filter"></label>
+        <select id="item-job" aria-label="职业筛选"><option value="">全部职业</option></select>
+        <select id="item-rarity" aria-label="品质筛选"><option value="">全部品质</option></select>
+        <select id="item-fabric" aria-label="防具材质" hidden><option value="">全部材质</option></select>
+        <button type="submit">搜索</button>
+        <button id="item-filter-reset" class="mini" type="button">重置</button>
+      </form>
+      <div class="row mode">
+        <label>投递方式 <select id="delivery"><option value="bag">直接发至背包</option><option value="mail">发送邮件</option></select></label>
+        <label><input type="checkbox" id="eligible" checked> 只显示可发放物品</label>
+        <span id="item-total" class="hint"></span>
+      </div>
+      <div class="inventory-layout">
+        <nav id="item-category-nav" class="category-nav" aria-label="物品分类"></nav>
+        <div class="inventory-table-wrap">
+          <table id="search-results">
+            <thead><tr><th>ID</th><th>名称</th><th>Lv</th><th>品质</th><th>类型</th><th>发放上限</th><th>操作</th></tr></thead>
+            <tbody id="item-results"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="row pager-row">
+        <button id="item-prev" class="mini" type="button">上一页</button>
+        <span id="item-page" class="hint" role="status">第 1 页</span>
+        <button id="item-next" class="mini" type="button">下一页</button>
+      </div>
+    </section>
+    <section data-panel="mail" hidden class="mail-manager">
+      <div class="mail-manager-heading"><div><h3>邮件管理</h3><p id="mail-owner" class="hint"></p></div>
+        <div class="mail-heading-actions"><button id="mail-compose">撰写邮件</button>
+        <button id="mail-refresh" type="button" class="secondary">刷新邮件</button></div></div>
+      <div class="mail-metrics">
+        <div><span>最近邮件</span><strong id="mail-total-count">—</strong></div>
+        <div><span>待领取</span><strong id="mail-pending-count">—</strong></div>
+        <div><span>已领取</span><strong id="mail-claimed-count">—</strong></div>
+      </div>
+      <div class="mail-manager-toolbar">
+        <div class="mail-filters" role="group" aria-label="邮件状态">
+          <button data-filter="all" aria-pressed="true">全部</button>
+          <button data-filter="pending" aria-pressed="false">待领取</button>
+          <button data-filter="claimed" aria-pressed="false">已领取</button>
+        </div>
+        <input id="mail-query" type="search" placeholder="搜索邮件编号、附件或正文" aria-label="搜索邮件">
+      </div>
+      <div class="mail-table-wrap">
+        <table class="mail-table">
+          <thead><tr><th>编号</th><th>附件</th><th>发送人 / 正文</th><th>发送时间</th><th>状态</th></tr></thead>
+          <tbody id="mail-records"></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+ </section>
+</main>
+<dialog id="compose" aria-labelledby="choose">
+  <h2 id="choose">请选择邮件附件</h2>
+  <p class="hint">每封邮件可附一件装备或一组道具。</p>
+  <div class="row"><button id="compose-equip">选择装备</button><button id="compose-item">选择物品</button>
+  <button class="secondary" data-dismiss>取消</button></div>
+</dialog>
+<dialog id="cart" aria-labelledby="mail-dialog-title">
+ <form id="mail-form">
+  <h2 id="mail-dialog-title">发放装备</h2>
+  <p id="mail-target"></p>
+  <div id="chosen"></div>
+  <label id="message-field">邮件正文<textarea id="body" maxlength="200" rows="3">请查收随信附送的物品。</textarea></label>
+  <p class="hint" id="mail-state"></p>
+  <div class="mail-dialog-footer">
+    <button type="button" class="secondary" data-dismiss>取消</button>
+    <button type="button" id="add-more" class="secondary">继续添加</button>
+    <button type="submit" id="equipment-send">发放</button>
+  </div>
+ </form>
+</dialog>
+<dialog id="confirm" aria-labelledby="confirm-title">
+  <h2 id="confirm-title">确认修改存档</h2>
+  <p id="summary"></p><p id="warning" class="hint"></p>
+  <div class="mail-dialog-footer"><button id="cancel" class="secondary" data-dismiss autofocus>取消</button><button id="execute">确认执行</button></div>
+</dialog>
+<div id="toast" role="status" hidden></div>
+</body>
+</html>
