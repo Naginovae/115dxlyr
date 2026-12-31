@@ -128,6 +128,12 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 					body[12] = 3
 				case "heroes":
 					body[12] = 4
+					if id == 14 && route.typ == 112 {
+						events := m.pickerEvents565(route.typ, []uint16{899})
+						if len(events) != 2 || events[1] != 2816 {
+							t.Fatalf("missing Nightmare tab %v", events)
+						}
+					}
 				case "apc":
 					body[8], body[10] = 1, 3
 				}
@@ -136,6 +142,9 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 				}
 				if m.roster.Request.Difficulty() != mode || len(m.course) == 0 || &m.course[0] != &snapshot.modes[id][mode][0] {
 					t.Fatalf("wrong course for %d/%s", id, mode)
+				}
+				if id == 14 && mode == "heroes" && (len(m.course) != 2 || m.course[0].ID != 400002242 || m.course[1].ID != 400002235 || m.course[0].MinimumFame != 60153) {
+					t.Fatal("unexpected Diregie Nightmare route or entry requirement")
 				}
 				first, tickets := m.course[0], m.tickets()
 				// A duplicate C656 may refresh the lobby, a different difficulty

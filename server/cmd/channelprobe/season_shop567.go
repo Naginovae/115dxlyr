@@ -13,6 +13,7 @@ import (
 const seasonGrouped567 = 490720605
 
 type seasonShop567 struct {
+	devil          *catalog.DevilContracts
 	items          map[uint32]catalog.Item
 	boxes          map[uint32][][]catalog.BoosterEntry
 	limits         map[uint32]characters.SeasonQuota567
@@ -24,7 +25,7 @@ type seasonShop567 struct {
 	material, cost uint32
 }
 
-func loadSeasonShop567(path string, shop *catalog.CeraShop, g *catalog.Gameplay, t *catalog.UpgradeTicketCatalog, starter catalog.Starter) (*seasonShop567, error) {
+func loadSeasonShop567(path string, shop *catalog.CeraShop, g *catalog.Gameplay, t *catalog.UpgradeTicketCatalog, starter catalog.Starter, base ...*pvf.Archive) (*seasonShop567, error) {
 	a, err := pvf.OpenScriptCache(path)
 	if err != nil {
 		return nil, err
@@ -46,6 +47,12 @@ func loadSeasonShop567(path string, shop *catalog.CeraShop, g *catalog.Gameplay,
 		return nil, err
 	}
 	m := &seasonShop567{items: items, boxes: map[uint32][][]catalog.BoosterEntry{}, limits: map[uint32]characters.SeasonQuota567{}, selection: map[uint32]singleSelection{}, cases: catalog.AbilityCaseOptions(ability), jobs: map[byte]string{}}
+	if len(base) > 0 && base[0] != nil {
+		m.devil, err = catalog.ImportDevilContracts(base[0], data.Cells)
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, p := range starter.Professions {
 		m.jobs[p.ID] = p.Job
 	}

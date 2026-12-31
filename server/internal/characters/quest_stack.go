@@ -10,6 +10,11 @@ func grantQuestStack(ctx context.Context, tx *sql.Tx, role int64, template, amou
 	if amount == 0 {
 		return nil, fmt.Errorf("invalid stackable award")
 	}
+	if item, shared, err := creditSharedCN(ctx, tx, role, template, amount); err != nil {
+		return nil, err
+	} else if shared {
+		return []Item{item}, nil
+	}
 	if template == 1 {
 		item, err := reviveCoinsTx(ctx, tx, role, amount)
 		if err != nil {

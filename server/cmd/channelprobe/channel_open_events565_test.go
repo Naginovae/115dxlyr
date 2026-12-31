@@ -5,18 +5,21 @@ import (
 	"slices"
 	"testing"
 
+	"dnflocal/internal/catalog"
 	"dnflocal/internal/gamewire"
 )
 
-func TestMichaelaPickerEvents565(t *testing.T) {
+func TestRaidPickerEvents565(t *testing.T) {
 	for _, tc := range []struct {
 		channel uint32
 		raid    byte
 		want    bool
-	}{{121, 15, true}, {126, 15, false}, {112, 14, false}, {22, 0, false}, {121, 0, false}} {
+	}{{121, 15, true}, {126, 15, false}, {112, 14, true}, {120, 14, false}, {112, 15, false}, {121, 14, false}, {22, 0, false}, {121, 0, false}} {
 		base := []uint16{627, 689, 899, 2449}
-		ids := raidModeEvents565(tc.channel, tc.raid, base)
-		body, err := gamewire.ActiveEvents565(raidModeEvents565(tc.channel, tc.raid, ids))
+		m := raidSession{rule: catalog.RaidRecruitment{Raid: tc.raid}, judgment: &catalog.MichaelaJudgment{}, routes: map[string][]catalog.Dungeon{"heroes": {{ID: 400002242}, {ID: 400002235}}}}
+		ids := m.pickerEvents565(tc.channel, base)
+		ids, calendar := (&localActivities{v567: true}).loginList(tc.channel, ids)
+		body, err := gamewire.CalendarEvents565(m.pickerEvents565(tc.channel, ids), calendar)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -31,9 +34,13 @@ func TestMichaelaPickerEvents565(t *testing.T) {
 		if !slices.Equal(got, want) || len(base) != 4 {
 			t.Fatalf("channel %d raid %d got %v want %v", tc.channel, tc.raid, got, want)
 		}
-	}
-	if ids := raidModeEvents565(121, 15, []uint16{627}); slices.Contains(ids, 2816) {
-		t.Fatal("opened picker without the Michaela channel event")
+		if slices.Contains(m.pickerEvents565(tc.channel, []uint16{627}), 2816) {
+			t.Fatal("opened picker without channel event")
+		}
+		m.routes, m.judgment = nil, nil
+		if slices.Contains(m.pickerEvents565(tc.channel, base), 2816) {
+			t.Fatal("opened picker without playable route")
+		}
 	}
 }
 

@@ -149,6 +149,12 @@ func (s *Store) CommitEquipmentUpgradeOnce(ctx context.Context, c EquipmentUpgra
 	}
 
 	for _, d := range c.Stackables {
+		if IsSharedSlotCN(d.Slot) {
+			if err = debitSharedDeltaCN(ctx, tx, c.CharacterID, d); err != nil {
+				return out, err
+			}
+			continue
+		}
 		var template uint32
 		var quantity uint32
 		err = tx.QueryRowContext(ctx, `SELECT template,quantity FROM stackable_items WHERE character_id=? AND slot=?`,

@@ -28,6 +28,14 @@ func (s *Store) DisjointEquipment(ctx context.Context, role int64, sourceSlot ui
 	if actual != sourceTemplate {
 		return out, fmt.Errorf("stale disjoint source")
 	}
+	if item, shared, err := creditSharedCN(ctx, tx, role, rewardTemplate, rewardCount); err != nil {
+		return out, err
+	} else if shared {
+		if _, e = tx.ExecContext(ctx, "DELETE FROM items WHERE id=? AND character_id=?", sourceID, role); e != nil {
+			return out, e
+		}
+		return item, tx.Commit()
+	}
 	var slot uint16
 	var quantity uint32
 	if stackLimit == 0 {
@@ -99,6 +107,16 @@ func (s *Store) DisjointEquipmentBatch(ctx context.Context, role int64, sourceSl
 		if actual != sourceTemplates[index] {
 			return out, fmt.Errorf("stale disjoint batch source")
 		}
+	}
+	if item, shared, err := creditSharedCN(ctx, tx, role, rewardTemplate, rewardCount); err != nil {
+		return out, err
+	} else if shared {
+		for _, id := range ids {
+			if _, e = tx.ExecContext(ctx, "DELETE FROM items WHERE id=? AND character_id=?", id, role); e != nil {
+				return out, e
+			}
+		}
+		return item, tx.Commit()
 	}
 	var slot uint16
 	var quantity uint32

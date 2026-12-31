@@ -310,7 +310,10 @@ func appendSpaceRow(b []byte, space byte, row SpaceRow, extraGate bool) []byte {
 // **空间 + 物品表类型**(见 spaceCarriesAvatarBlocks),尾部 u32 的开关每个处理器不同
 // (见 appendSpaceRow)。所以**时装行(空间 1)在 NOTI13 与 NOTI14 里都是 224 字节**。
 type SpaceRow struct {
-	Record ItemRecord
+	// AvatarLook belongs only to the compact worn-equipment prefix. The
+	// inventory template, growth state, and row extension stay unchanged.
+	AvatarLook uint32
+	Record     ItemRecord
 	// CreatureLevel is emitted after both skill pages of actor_detail.
 	// Inventory notifications themselves use only the key in Record[6:10].
 	CreatureLevel byte
@@ -402,14 +405,35 @@ func ItemList(space byte, rows []ItemRecord, restore bool) []byte {
 	if restore && space == 0 {
 		b = append(b, 0, 0)
 	}
-	b = binary.LittleEndian.AppendUint16(b, uint16(len(rows)))
+	offset := len(b)
+	b = binary.LittleEndian.AppendUint16(b, 0)
+	var count uint16
 	for _, r := range rows {
+		// 363..379 are addresses for cost requests, not bag slots. Both
+		// restores and incremental updates refresh these via list 36 only.
+		if space == 0 && characters.IsSharedSlotCN(binary.LittleEndian.Uint16(r[:2])) {
+			continue
+		}
+		count++
 		b = append(b, r[:]...)
 		if restore && space == 3 {
 			b = append(b, 0, 0, 0, 0)
 		}
 	}
+	binary.LittleEndian.PutUint16(b[offset:], count)
 	return b
+}
+
+// SharedMaterialListCN includes even zero balances so that switching accounts
+// or spending the last cube clears the corresponding native sidebar counter.
+func SharedMaterialListCN(balances characters.MaterialBalancesCN) []byte {
+	rows := make([]ItemRecord, len(balances))
+	for i, id := range characters.SharedMaterialIDsCN() {
+		binary.LittleEndian.PutUint16(rows[i][:2], uint16(characters.FirstSharedMaterialSlotCN+i))
+		binary.LittleEndian.PutUint32(rows[i][2:6], id)
+		binary.LittleEndian.PutUint32(rows[i][6:10], balances[i])
+	}
+	return ItemList(36, rows, false)
 }
 
 // MainInventorySnapshot rebuilds the current character's complete main-list

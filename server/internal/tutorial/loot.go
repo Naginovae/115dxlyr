@@ -104,11 +104,15 @@ func (s *Session) DeathPackets(entity uint16, request, empty []byte) ([]Packet, 
 			if s.Drops == nil {
 				s.Drops = map[uint32]Drop{}
 			}
-			s.Drops[object] = Drop{Map: s.Room.ID, Template: item.ID, SceneSlot: sceneSlot}
+			drop := Drop{Map: s.Room.ID, Template: item.ID, SceneSlot: sceneSlot}
 			row := gamewire.EquipmentRecord(sceneSlot, item.ID, item.Durability)
 			if item.Stackable {
-				binary.LittleEndian.PutUint32(row[6:], 1)
+				if s.Normal && !s.Odyssey && item.Kind == "[quest]" && s.Store != nil {
+					drop.Count = s.Store.DevilQuestLoot(context.Background(), s.Role)
+				}
+				binary.LittleEndian.PutUint32(row[6:], max(1, drop.Count))
 			}
+			s.Drops[object] = drop
 			scene = append(scene, gamewire.SceneItem{Object: object, Owner: s.Actor, Record: row})
 		}
 		if len(scene) > 0 {

@@ -86,6 +86,7 @@ func spaceRowsFor(items []characters.Item, space byte) []gamewire.SpaceRow {
 		}
 		rows = append(rows, gamewire.SpaceRow{
 			Record:                gamewire.StoredItemRecord(item),
+			AvatarLook:            item.AvatarLook.Template,
 			TableTypeAtMostEleven: avatarTypeRow(item.Template),
 			CreatureLevel:         gamewire.CreatureLevel(item),
 		})
@@ -104,6 +105,10 @@ func spaceRowsFor(items []characters.Item, space byte) []gamewire.SpaceRow {
 // 两头都为空返回 ok=false —— 那不是一次移动,调用方按"不支持"如实拒绝,不猜。
 func normalizeMoveEndpoints(move characters.BagMove) (characters.BagMove, bool) {
 	switch {
+	case move.ClearAppearance:
+		// In this shape FromID=0 identifies the release operation, not an
+		// empty bag slot. ToID is the look template, not the worn clone.
+		return move, true
 	case move.FromID == 0 && move.ToID != 0:
 		// 空的那头在前:把它当目标,物品那头当源。
 		move.FromSpace, move.ToSpace = move.ToSpace, move.FromSpace

@@ -18,7 +18,8 @@ func PackQuestListCN(kind byte, id uint16, body []byte) ([]byte, bool, error) {
 
 // CN compresses ordinary results, armory snapshots and account display settings.
 func PackNotificationCN(kind byte, id uint16, body []byte) ([]byte, bool, error) {
-	if kind == 0 && (id == 35 && (len(body) == 373 || isConquestReward(body)) ||
+	if kind == 0 && (id == 13 && len(body) >= 3 && body[0] == 36 ||
+		id == 35 && (len(body) == 373 || isConquestReward(body)) ||
 		id == 2610 && len(body) == EquipmentArmorySize ||
 		id == 2820 && len(body) == displaySnapshotSizeCN ||
 		id == 2822 && len(body) == hotkeySnapshotSizeCN ||

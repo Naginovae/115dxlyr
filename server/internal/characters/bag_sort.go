@@ -97,6 +97,9 @@ func (s *Store) SortStackableByPermutation(ctx context.Context, role int64, p [B
 		if oldSlot == newSlot {
 			continue
 		}
+		if IsSharedSlotCN(newSlot) {
+			return out, fmt.Errorf("cannot sort a bag item into shared material slot %d", newSlot)
+		}
 		if oldSlot == 1 || newSlot == 1 || r.template == 1 {
 			return out, fmt.Errorf("revive coins have a fixed wallet slot")
 		}

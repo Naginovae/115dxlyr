@@ -47,14 +47,16 @@ type WorldCatalog struct {
 
 func AreaKey(town, area uint32) string { return fmt.Sprintf("%d/%d", town, area) }
 
-// EntryQuest resolves only the single, explicitly closed quest requirement
-// found in script caches. Existing world catalogs retain the original tokens
-// and list both tags as pending. All other pending permissions still block.
+// EntryQuest also checks cached level-acceleration ranges. They only apply
+// to accelerated levelling, never to ordinary or Odyssey characters. Those
+// modes use MinimumLevel and OdysseyEnterLevel, respectively.
 func (a WorldArea) EntryQuest(format pvf.ArchiveFormat) (uint16, error) {
-	var start, end bool
+	var start, end, accelerated bool
 	for _, rule := range a.Pending {
 		switch {
 		case rule == "dynamic portal destination":
+		case format == pvf.FormatScriptCache && rule == "unsupported permission [level acc enter force level]" && !accelerated:
+			accelerated = true
 		case format == pvf.FormatScriptCache && rule == "unsupported permission [need quest]" && !start:
 			start = true
 		case format == pvf.FormatScriptCache && rule == "unsupported permission [/need quest]" && start && !end:
@@ -63,7 +65,7 @@ func (a WorldArea) EntryQuest(format pvf.ArchiveFormat) (uint16, error) {
 			return 0, fmt.Errorf("unresolved area rule: %s", rule)
 		}
 	}
-	if !start {
+	if !start && !accelerated {
 		if format == pvf.FormatScriptCache && hasSection(a.Definition, "[need quest]") {
 			return 0, fmt.Errorf("missing area [need quest] markers")
 		}
@@ -74,6 +76,7 @@ func (a WorldArea) EntryQuest(format pvf.ArchiveFormat) (uint16, error) {
 		return 0, fmt.Errorf("invalid area permission: %w", err)
 	}
 	var quest uint16
+	var rangeSeen bool
 	for len(rules) > 0 {
 		if len(rules) < 2 || rules[0].Type != 3 || rules[1].Type != 0 || rules[1].Value < 0 {
 			return 0, fmt.Errorf("invalid area permission value")
@@ -83,6 +86,12 @@ func (a WorldArea) EntryQuest(format pvf.ArchiveFormat) (uint16, error) {
 		switch tag {
 		case "[need level]", "[odyssey enter level]":
 			// Parsed separately by parseWorldAreas.
+		case "[level acc enter force level]":
+			if !accelerated || rangeSeen || value == 0 || len(rules) == 0 || rules[0].Type != 0 || rules[0].Value < value || rules[0].Value > 255 {
+				return 0, fmt.Errorf("invalid area acceleration range")
+			}
+			rangeSeen = true
+			rules = rules[1:]
 		case "[need quest]":
 			if quest != 0 || value == 0 || value > 65535 || len(rules) == 0 || rules[0].Type != 3 || rules[0].Text != "[/need quest]" {
 				return 0, fmt.Errorf("invalid area [need quest] requirement")
@@ -93,7 +102,7 @@ func (a WorldArea) EntryQuest(format pvf.ArchiveFormat) (uint16, error) {
 			return 0, fmt.Errorf("unresolved area rule: unsupported permission %s", tag)
 		}
 	}
-	if !end || quest == 0 {
+	if accelerated != rangeSeen || start != end || start != (quest != 0) {
 		return 0, fmt.Errorf("incomplete area [need quest] permission")
 	}
 	return quest, nil

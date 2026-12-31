@@ -123,11 +123,8 @@ func TestConquestAllCourses(t *testing.T) {
 					}
 					typ := uint32(r.Channel)
 					if typ == 116 {
-						if _, e := channels.landing(ctx, store, roster[0], true, typ); e == nil {
-							t.Fatal("missing prerequisite accepted at gate")
-						}
-						if e := store.AcceptQuest(ctx, role.ID, 22949, wc.Source.Checksum, 1); e != nil {
-							t.Fatal(e)
+						if q, required := channels.table.UnlockQuest(typ); required {
+							t.Fatalf("library still requires unrelated quest %d", q)
 						}
 					}
 					pos, err := channels.landing(ctx, store, roster[0], true, typ)

@@ -137,9 +137,8 @@ func (s *Store) CheckDungeonEntry(ctx context.Context, role int64, fatigue uint1
 }
 
 func planDungeonMaterials(ctx context.Context, tx *sql.Tx, role int64, costs []DungeonEntryCost, apply bool) ([]Item, error) {
-	// All carried stackable pages use stackable_items. Never source a ticket
-	// from another character, equipment or the separate personal vault.
-	rows, err := tx.QueryContext(ctx, `SELECT slot,template,quantity FROM stackable_items WHERE character_id=? AND quantity>0 ORDER BY slot`, role)
+	// Carried items plus the current account's CN balances, never vaults.
+	rows, err := tx.QueryContext(ctx, `SELECT slot,template,quantity FROM carried_stacks_cn WHERE character_id=? AND quantity>0 ORDER BY slot`, role)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +209,14 @@ func planDungeonMaterials(ctx context.Context, tx *sql.Tx, role int64, costs []D
 	var changed []Item
 	for _, st := range stacks {
 		if st.Quantity == st.before {
+			continue
+		}
+		if IsSharedSlotCN(st.Slot) {
+			item, e := debitSharedCN(ctx, tx, role, st.Slot, st.Template, st.before-st.Quantity)
+			if e != nil {
+				return nil, e
+			}
+			changed = append(changed, item)
 			continue
 		}
 		var res sql.Result

@@ -8,6 +8,7 @@ import (
 	"dnflocal/internal/world"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 )
 
@@ -83,6 +84,17 @@ func (d conquestDirectory) channels(base channel.Config, r *localRaidChannels) {
 			continue
 		}
 		x.rule = c
+		// The channel table still names Bleeding Mine quest 22949. The
+		// library's own course uses level and fame, without that quest.
+		// Correct just this lobby in the local copy. Keep other gates intact.
+		if typ == 116 && c.Content == 35 && c.CounterDungeon == 100005013 &&
+			c.RequiredQuest == 0 && admission.UnlockQuest != nil && *admission.UnlockQuest == 22949 {
+			adjusted := *r.table
+			adjusted.Admissions = maps.Clone(adjusted.Admissions)
+			admission.UnlockQuest = nil
+			adjusted.Admissions[typ] = admission
+			r.table = &adjusted
+		}
 		r.types = append(r.types, typ)
 	}
 }
@@ -92,8 +104,8 @@ func (r localRaidChannels) conquestMask(rows []characters.Role) []byte {
 		return nil
 	}
 	b := make([]byte, 16)
-	// The account channel bit shared with 106 is distinct from the role's
-	// current quest state. Landing still checks quest acceptance/completion.
+	// The shared account bit affects visibility. Each role still has its
+	// own level check at landing and fame check before creating a party.
 	if slices.ContainsFunc(rows, func(v characters.Role) bool { return v.Level >= 115 }) {
 		b[0] = 1
 	}

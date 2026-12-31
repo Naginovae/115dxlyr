@@ -86,6 +86,9 @@ func inventorySlotLocked(slot, level uint16) bool {
 }
 
 func checkInventoryDestination(ctx context.Context, tx *sql.Tx, role int64, slot uint16) error {
+	if IsSharedSlotCN(slot) {
+		return fmt.Errorf("reserved material slot %d", slot)
+	}
 	if !inventorySlotLocked(slot, 0) {
 		return nil
 	}

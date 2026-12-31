@@ -40,7 +40,11 @@ func (u *skillMaterialUse) apply(scene *tutorial.Session, role int64, seq uint16
 	}
 	var err error
 	switch {
-	case r.Reason != 2 || r.Space != 0 || r.Template != 3037 || r.Slot < 3 || r.Count == 0:
+	case r.Reason != 2 || r.Space != 0 || r.Slot < 3 || r.Count == 0:
+		err = entryDenied("技能材料或背包位置无效。")
+	case characters.IsSharedSlotCN(r.Slot) && !characters.MatchesSharedMaterialCN(r.Slot, r.Template):
+		err = entryDenied("技能材料与共享栏位不匹配。")
+	case !characters.IsSharedSlotCN(r.Slot) && r.Template != 3037:
 		err = entryDenied("技能材料或背包位置无效。")
 	case scene == nil || !scene.Active || !scene.Loaded || scene.PlayerDead() || scene.Completed || scene.RaidRoomCleared || scene.ResultPackets != nil || scene.Role != role || int64(scene.Actor) != role || scene.Store == nil || !scene.Normal || scene.Odyssey:
 		err = entryDenied("当前无法消耗技能材料。")
@@ -48,7 +52,7 @@ func (u *skillMaterialUse) apply(scene *tutorial.Session, role int64, seq uint16
 	default:
 		_, err = scene.Store.ConsumeStackableCount(context.Background(), role, r.Slot, r.Template, r.Count)
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, characters.ErrInsufficientStack) {
-			err = entryDenied("无色小晶块不足或格位已变动，请检查背包。")
+			err = entryDenied("技能材料不足或格位已变动，请检查背包。")
 		}
 	}
 	reply := gamewire.SkillMaterialReply(r.Space, r.Slot, r.Count, err == nil)

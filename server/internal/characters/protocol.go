@@ -261,6 +261,7 @@ func rosterEquipmentRows(items []Item) ([]byte, error) {
 		row := make([]byte, 35)
 		row[0] = byte(item.Slot)
 		binary.LittleEndian.PutUint32(row[1:5], item.Template)
+		binary.LittleEndian.PutUint32(row[22:26], item.AvatarLook.Template)
 		rows = append(rows, row...)
 	}
 	if len(seen) > 255 {

@@ -27,22 +27,58 @@ const (
 	conquestSharedLimit = 2
 )
 
+// ConquestWeekStart is shared by the entry transaction and the live panel.
+func ConquestWeekStart(now time.Time) time.Time {
+	t := now.In(time.FixedZone("CN", 8*3600)).Add(-6 * time.Hour)
+	day := t.AddDate(0, 0, -((int(t.Weekday()-time.Thursday) + 7) % 7))
+	return time.Date(day.Year(), day.Month(), day.Day(), 6, 0, 0, 0, day.Location())
+}
+
 func (a ConquestAdmission) period(now time.Time) (string, error) {
 	if a.CounterDungeon == 0 || now.IsZero() {
 		return "", fmt.Errorf("invalid conquest counter or calendar")
 	}
-	t := now.In(time.FixedZone("CN", 8*3600)).Add(-6 * time.Hour)
 	switch a.Content {
 	case conquestChallenge:
-		return t.Format("M:2006-01"), nil
+		return now.In(time.FixedZone("CN", 8*3600)).Add(-6 * time.Hour).Format("M:2006-01"), nil
 	case 24, 25, 26, 31, 35, 36, 37:
 		if a.WeeklyEntries == 0 || a.WeeklyEntries > 255 {
 			return "", fmt.Errorf("invalid weekly conquest entry limit")
 		}
-		return t.AddDate(0, 0, -((int(t.Weekday()-time.Thursday) + 7) % 7)).Format("W:2006-01-02"), nil
+		return ConquestWeekStart(now).Format("W:2006-01-02"), nil
 	default:
 		return "", fmt.Errorf("unsupported conquest content %d", a.Content)
 	}
+}
+
+// WeeklyConquestCounts reads all normal courses in one snapshot. The
+// challenge has a separate monthly award and no weekly entry counter.
+func (s *Store) WeeklyConquestCounts(ctx context.Context, role int64, rules []ConquestAdmission, now time.Time) (map[uint16]byte, byte, error) {
+	if err := s.openConquest(ctx); err != nil {
+		return nil, 0, err
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	available := make(map[uint16]byte, len(rules))
+	var rewards byte
+	for _, rule := range rules {
+		period, err := rule.period(now)
+		if err != nil {
+			return nil, 0, err
+		}
+		if rule.Content == conquestChallenge {
+			continue
+		}
+		entries, left, err := conquestCounts(ctx, tx, role, rule, period)
+		if err != nil {
+			return nil, 0, err
+		}
+		available[rule.Content], rewards = entries, left
+	}
+	return available, rewards, nil
 }
 
 func (s *Store) openConquest(ctx context.Context) error {

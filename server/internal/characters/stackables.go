@@ -33,6 +33,12 @@ func (s *Store) CollectStackableCount(ctx context.Context, role int64, origin st
 		if first.Template != template {
 			return nil, fmt.Errorf("pickup receipt conflict")
 		}
+		if item, shared, e := sharedBalanceCN(ctx, tx, role, template); shared || e != nil {
+			if e != nil {
+				return nil, e
+			}
+			return []Item{item}, nil
+		}
 		err = tx.QueryRowContext(ctx, "SELECT quantity FROM stackable_items WHERE character_id=? AND slot=? AND template=?", role, first.Slot, template).Scan(&first.Quantity)
 		if err != nil {
 			return nil, err
@@ -71,6 +77,11 @@ func (s *Store) CollectStackableCount(ctx context.Context, role int64, origin st
 // Fill existing stacks (including a matching quickbar item) before using
 // vacancies on this item's page. Plan the whole drop in a single bag read.
 func stackPickup(ctx context.Context, tx *sql.Tx, role int64, template, count, limit uint32, bounds [2]uint16) ([]Item, error) {
+	if item, shared, err := creditSharedCN(ctx, tx, role, template, count); err != nil {
+		return nil, err
+	} else if shared {
+		return []Item{item}, nil
+	}
 	lo, hi := bounds[0], bounds[1]
 	if lo < 9 || hi < lo || hi > 360 {
 		return nil, fmt.Errorf("invalid source item bag range")

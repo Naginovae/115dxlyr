@@ -56,7 +56,10 @@ type Store struct {
 	roadSearch           *catalog.PrimevalRoad // set at startup only for the local 801 event
 	destiny3QuestSource  string
 	creatureThresholds   atomic.Pointer[creatureLevels]
-	shopContracts        *catalog.ShopContracts // immutable after service initialization
+	shopContracts        *catalog.ShopContracts     // immutable after service initialization
+	vaultRules           *catalog.AccountVaultRules // set once during CN bootstrap
+	vaultScripts         *catalog.UpgradeTicketCatalog
+	devilContracts       *catalog.DevilContracts
 }
 
 func LoadPolicy(path string) (Policy, error) {
@@ -182,7 +185,17 @@ func Open(path string, policies ...Policy) (*Store, error) {
 		db.Close()
 		return nil, e
 	}
-	return &Store{db: db, policy: policy}, nil
+	// Older saves can be opened for a roster/Items read before OpenGameplay.
+	if _, e = db.Exec(avatarLookSchema); e != nil {
+		db.Close()
+		return nil, e
+	}
+	store := &Store{db: db, policy: policy}
+	if e = store.openSharedMaterialsCN(context.Background()); e != nil {
+		db.Close()
+		return nil, e
+	}
+	return store, nil
 }
 func (s *Store) Close() error { return s.db.Close() }
 func ValidName(name string) bool {

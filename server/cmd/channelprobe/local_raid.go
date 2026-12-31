@@ -221,8 +221,7 @@ func (r localRaidChannels) landing(ctx context.Context, store *characters.Store,
 			return zero, err
 		}
 		for _, q := range saved {
-			if uint32(q.ID) == quest && (q.Status == "completed" && q.Remaining == 0 ||
-				typ == 116 && quest == 22949 && q.Status == "accepted") {
+			if uint32(q.ID) == quest && q.Status == "completed" && q.Remaining == 0 {
 				done[quest] = true
 			}
 		}

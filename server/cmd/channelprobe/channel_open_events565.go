@@ -8,16 +8,27 @@ import (
 	"strings"
 )
 
-// In 56.5.15 the channel gate (689) and the three-tab raid picker
-// (2816) are separate. The picker bit is also read by another raid.
-// Add it to this connection's N108 only after admission to Michaela.
-const michaelaJudgmentPicker565 uint16 = 2816
+// tab_bt11's heroes button is Nightmare on Diregie and Judgment on
+// Michaela. Add the picker only to the matching primary raid connection.
+// loadSoloCatalog removes routes with missing stages or reward pools.
+const threeModeRaidPicker565 uint16 = 2816
 
-func raidModeEvents565(channelType uint32, raid byte, ids []uint16) []uint16 {
-	if channelType != 121 || raid != 15 || !slices.Contains(ids, 689) || slices.Contains(ids, michaelaJudgmentPicker565) {
+func (m *raidSession) pickerEvents565(channelType uint32, ids []uint16) []uint16 {
+	var gate uint16
+	switch {
+	case channelType == 112 && m.rule.Raid == 14 && len(m.routes["heroes"]) != 0:
+		gate = 899
+	case channelType == 121 && m.rule.Raid == 15 && m.judgment != nil:
+		gate = 689
+	default:
 		return ids
 	}
-	return append(slices.Clone(ids), michaelaJudgmentPicker565)
+	if !slices.Contains(ids, gate) || slices.Contains(ids, threeModeRaidPicker565) {
+		return ids
+	}
+	out := append(slices.Clone(ids), threeModeRaidPicker565)
+	slices.Sort(out)
+	return out
 }
 
 // channelOpenEvents565ByType maps a channel-script entry type to the N108

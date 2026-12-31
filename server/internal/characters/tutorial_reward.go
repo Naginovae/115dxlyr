@@ -26,6 +26,9 @@ func (s *Store) TutorialReward(ctx context.Context, role int64, source string, s
 		if id != template {
 			return out, fmt.Errorf("tutorial reward identity changed")
 		}
+		if item, shared, err := sharedBalanceCN(ctx, tx, role, template); shared || err != nil {
+			return item, err
+		}
 		e = tx.QueryRowContext(ctx, "SELECT quantity FROM stackable_items WHERE character_id=? AND slot=? AND template=?", role, out.Slot, template).Scan(&out.Quantity)
 		if e == sql.ErrNoRows {
 			out.Template = 0
@@ -36,8 +39,13 @@ func (s *Store) TutorialReward(ctx context.Context, role int64, source string, s
 	if e != sql.ErrNoRows {
 		return out, e
 	}
-	if template == 1 {
-		out, e = reviveCoinsTx(ctx, tx, role, amount)
+	if item, shared, err := creditSharedCN(ctx, tx, role, template, amount); err != nil {
+		return out, err
+	} else if shared || template == 1 {
+		out = item
+		if !shared {
+			out, e = reviveCoinsTx(ctx, tx, role, amount)
+		}
 		if e != nil {
 			return out, e
 		}
@@ -84,6 +92,13 @@ func (s *Store) ConsumeStackableCount(ctx context.Context, role int64, slot uint
 		return out, e
 	}
 	defer tx.Rollback()
+	if IsSharedSlotCN(slot) {
+		item, err := debitSharedCN(ctx, tx, role, slot, template, count)
+		if err != nil {
+			return out, err
+		}
+		return item, tx.Commit()
+	}
 	if e = tx.QueryRowContext(ctx, "SELECT quantity FROM stackable_items WHERE character_id=? AND slot=? AND template=?", role, slot, template).Scan(&out.Quantity); e != nil {
 		return out, e
 	}

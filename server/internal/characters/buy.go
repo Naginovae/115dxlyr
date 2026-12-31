@@ -120,7 +120,7 @@ func (s *Store) buyItem(ctx context.Context, role int64, origin string, r BuyReq
 		if need > uint64(^uint32(0)) {
 			return out, 0, fmt.Errorf("material cost overflow")
 		}
-		rows, e := tx.QueryContext(ctx, "SELECT slot,quantity FROM stackable_items WHERE character_id=? AND template=? ORDER BY slot", role, cost.Template)
+		rows, e := tx.QueryContext(ctx, "SELECT slot,quantity FROM carried_stacks_cn WHERE character_id=? AND template=? ORDER BY slot", role, cost.Template)
 		if e != nil {
 			return out, 0, e
 		}
@@ -157,7 +157,9 @@ func (s *Store) buyItem(ctx context.Context, role int64, origin string, r BuyReq
 				take = left
 			}
 			left -= take
-			if take == uint64(st.quantity) {
+			if IsSharedSlotCN(st.slot) {
+				_, e = debitSharedCN(ctx, tx, role, st.slot, cost.Template, uint32(take))
+			} else if take == uint64(st.quantity) {
 				_, e = tx.ExecContext(ctx, "DELETE FROM stackable_items WHERE character_id=? AND slot=?", role, st.slot)
 			} else {
 				_, e = tx.ExecContext(ctx, "UPDATE stackable_items SET quantity=quantity-? WHERE character_id=? AND slot=?", take, role, st.slot)

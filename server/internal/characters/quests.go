@@ -182,7 +182,7 @@ func (s *Store) FinishQuest(ctx context.Context, id int64, q uint16, source stri
 		if material.Template == 0 || material.Amount == 0 {
 			return out, fmt.Errorf("invalid delivery material")
 		}
-		rows, e := tx.QueryContext(ctx, "SELECT slot,quantity FROM stackable_items WHERE character_id=? AND template=? ORDER BY slot", id, material.Template)
+		rows, e := tx.QueryContext(ctx, "SELECT slot,quantity FROM carried_stacks_cn WHERE character_id=? AND template=? ORDER BY slot", id, material.Template)
 		if e != nil {
 			return out, e
 		}
@@ -217,6 +217,13 @@ func (s *Store) FinishQuest(ctx context.Context, id int64, q uint16, source stri
 			take := left
 			if take > p.quantity {
 				take = p.quantity
+			}
+			if IsSharedSlotCN(p.slot) {
+				if _, e = debitSharedCN(ctx, tx, id, p.slot, material.Template, take); e != nil {
+					return out, e
+				}
+				left -= take
+				continue
 			}
 			if _, e = tx.ExecContext(ctx, "UPDATE stackable_items SET quantity=quantity-? WHERE character_id=? AND slot=?", take, id, p.slot); e != nil {
 				return out, e

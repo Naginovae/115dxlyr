@@ -363,6 +363,9 @@ func processUpgradeTicket80(ctx context.Context, store *characters.Store, cat *c
 	}
 	source, ok := findSlotItem(items, 0, uint16(req.SourceSlot))
 	if !ok || source.ID != 0 || source.Template == 0 {
+		if characters.IsSharedSlotCN(uint16(req.SourceSlot)) {
+			return rejectUpgrade(out, false, "shared material unavailable at slot %d", req.SourceSlot)
+		}
 		if int(req.SourceSlot) >= 363 {
 			return rejectUpgrade(out, true, "shared-material paid upgrade source slot %d not implemented", req.SourceSlot)
 		}
@@ -729,6 +732,18 @@ func processUpgradeTicket80(ctx context.Context, store *characters.Store, cat *c
 			def, ok := cat.StackableDef(plan.item)
 			if !ok || !def.Stackable || def.Kind == "" {
 				return rejectUpgrade(out, true, "destruction reward item %d is not a stackable item", plan.item)
+			}
+			if slot, err := store.CNMaterialSlot(ctx, plan.item); err != nil {
+				return failUpgrade(out, "destruction reward slot: %v", err)
+			} else if slot != 0 {
+				before := stacks[slot].quantity
+				if plan.count > ^uint32(0)-before {
+					return rejectUpgrade(out, false, "destruction reward balance overflow")
+				}
+				stacks[slot] = stackState{template: plan.item, quantity: before + plan.count}
+				grants = append(grants, characters.StackableGrant{Slot: slot, Template: plan.item, Before: before, Quantity: plan.count, Merge: before > 0})
+				rewards = append(rewards, gamewire.UpgradeTicketReward{Slot: int16(slot), Item: plan.item, Count: plan.count})
+				continue
 			}
 			lo, hi, rangeOK := catalog.StackableSlotRange(def.Kind)
 			if !rangeOK {

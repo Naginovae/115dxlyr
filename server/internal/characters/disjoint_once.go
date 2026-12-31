@@ -203,6 +203,22 @@ func placeDisjointRewards(ctx context.Context, tx *sql.Tx, role int64, grants []
 		if !ok || g.Kind == "" || g.Template <= 2 || g.Count == 0 {
 			return nil, fmt.Errorf("invalid disjoint grant")
 		}
+		if item, shared, err := creditSharedCN(ctx, tx, role, g.Template, g.Count); err != nil {
+			return nil, err
+		} else if shared {
+			index, exists := bySlot[item.Slot]
+			if !exists {
+				if len(out) == 255 {
+					return nil, fmt.Errorf("too many disjoint reward slots")
+				}
+				index = len(out)
+				bySlot[item.Slot] = index
+				out = append(out, DisjointResult{})
+			}
+			out[index].Item = item
+			out[index].Count += g.Count
+			continue
+		}
 		limit := catalog.EffectiveStackLimit(g.StackLimit)
 		left := g.Count
 		for _, merge := range []bool{true, false} {
@@ -237,6 +253,9 @@ func placeDisjointRewards(ctx context.Context, tx *sql.Tx, role int64, grants []
 		}
 	}
 	for _, r := range out {
+		if IsSharedSlotCN(r.Item.Slot) {
+			continue
+		}
 		if _, err = tx.ExecContext(ctx, `INSERT INTO stackable_items(character_id,slot,template,quantity) VALUES(?,?,?,?)
    ON CONFLICT(character_id,slot) DO UPDATE SET quantity=excluded.quantity`, role, r.Item.Slot, r.Item.Template, r.Item.Quantity); err != nil {
 			return nil, err

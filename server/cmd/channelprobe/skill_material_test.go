@@ -9,6 +9,39 @@ import (
 	"dnflocal/internal/tutorial"
 )
 
+func TestSharedMaterialSkillCN18(t *testing.T) {
+	store, role := soloStore(t)
+	ctx := t.Context()
+	if err := store.EnableSharedMaterialsCN(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.CollectStackableCount(ctx, role.ID, "cube", 3037, 5, 9999); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := hex.DecodeString("1000000010001a0a080210ef0218dd1720052000010000000000000000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := characters.DecodeItemRemoval(raw)
+	if err != nil || req.Slot != 367 {
+		t.Fatal(req, err)
+	}
+	scene := &tutorial.Session{Store: store, Role: role.ID, Actor: uint16(role.ID), Active: true, Loaded: true, Normal: true}
+	var use skillMaterialUse
+	for i := range 2 {
+		reply, replayed, err := use.apply(scene, role.ID, 111, req)
+		if err != nil || replayed != (i == 1) || len(reply) == 0 || reply[0] != 1 {
+			t.Fatal(reply, replayed, err)
+		}
+	}
+	if _, _, err := use.apply(scene, role.ID, 112, req); err == nil {
+		t.Fatal("spent the same five cubes again")
+	}
+	if b, err := store.SharedMaterialsCN(ctx, role.ID); err != nil || b[4] != 0 {
+		t.Fatal(b, err)
+	}
+}
+
 func TestSkillMaterialCN18(t *testing.T) {
 	store, role := soloStore(t)
 	ctx := t.Context()

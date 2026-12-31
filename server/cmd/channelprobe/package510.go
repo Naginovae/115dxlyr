@@ -84,14 +84,16 @@ func (gate *package510Gate) use(store *characters.Store, role int64, plain []byt
 	if !ok || def.ID != item.Template || !def.Stackable {
 		return result, errPackage510Item
 	}
-	switch def.Kind {
-	case usableCeraPackage:
+	switch {
+	case store.DevilItem(item.Template) && len(choices) == 0:
+		_, err = store.UseDevilItem(context.Background(), role, result.slot, item.Template)
+	case def.Kind == usableCeraPackage:
 		// 56.5: 42 00 00 00 00 00 00 00 for the forest box in slot 66.
 		if len(choices) != 0 {
 			return result, errPackage510Slot
 		}
 		_, result.grants, err = open(result.slot, result.template)
-	case avatarCeraPackage:
+	case def.Kind == avatarCeraPackage:
 		if !permanentItems || len(avatars) != 1 || avatars[0].role.ID != role {
 			return result, errPackage510Item
 		}

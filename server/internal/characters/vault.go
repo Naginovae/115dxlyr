@@ -56,12 +56,14 @@ type vaultQuerier interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }
 
-// ensureVaultTables 建立金库两张表。装备实例仍留在既有的 items 表(space=2),
+// 装备实例仍留在既有的 items 表，金库空间为 2、49、12。
 // 这样物品 id 与 item_random_options 的关联不会因为"挪进金库"而丢失;
-// 可堆叠物在空间 0 用 stackable_items,在空间 2 用 vault_stackables
-// (stackable_items 的主键是 (character_id,slot),没有空间列,不能再塞一份空间 2)。
+// 个人一库和账号库的堆叠物以正负不同的归属编号区分，二库单独存放。
 func (s *Store) ensureVaultTables(ctx context.Context, q vaultQuerier) error {
 	for _, stmt := range []string{
+		`CREATE TABLE IF NOT EXISTS second_vaults(character_id INTEGER PRIMARY KEY,slots INTEGER NOT NULL)`,
+		`CREATE TABLE IF NOT EXISTS second_vault_stackables(character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(character_id,slot))`,
+		`CREATE TABLE IF NOT EXISTS account_vaults(id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL UNIQUE, slots INTEGER NOT NULL DEFAULT 0, gold INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS character_vaults(character_id INTEGER PRIMARY KEY,slots INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS vault_stackables(character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(character_id,slot))`,
 	} {
@@ -83,6 +85,12 @@ func (s *Store) vaultSlots(ctx context.Context, q vaultQuerier, role int64) (uin
 	} else if e != nil {
 		return 0, e
 	}
+	if (slots == 0 || slots == 8) && s.vaultRules != nil {
+		if _, e = q.ExecContext(ctx, "UPDATE character_vaults SET slots=? WHERE character_id=? AND slots IN (0,8)", cnVaultFloor, role); e != nil {
+			return 0, e
+		}
+		slots = cnVaultFloor
+	}
 	if slots <= 0 || slots > 0xffff {
 		return 0, fmt.Errorf("vault capacity outside native range")
 	}
@@ -91,52 +99,18 @@ func (s *Store) vaultSlots(ctx context.Context, q vaultQuerier, role int64) (uin
 
 // Vault 返回金库容量与全部存货(按格号升序),供进游戏时的 NOTI13 整包使用。
 func (s *Store) Vault(ctx context.Context, role int64) (uint16, []Item, error) {
-	if role <= 0 {
-		return 0, nil, fmt.Errorf("vault owner required")
+	page, e := s.VaultPage(ctx, role, VaultSpace)
+	return page.Capacity, page.Items, e
+}
+
+func stackTable(space byte) string {
+	switch space {
+	case VaultSpace, AccountVaultSpace:
+		return "vault_stackables"
+	case SecondVaultSpace:
+		return "second_vault_stackables"
 	}
-	if e := s.ensureVaultTables(ctx, s.db); e != nil {
-		return 0, nil, e
-	}
-	slots, e := s.vaultSlots(ctx, s.db, role)
-	if e != nil {
-		return 0, nil, e
-	}
-	var out []Item
-	// vault_stackables 没有耐久列(可堆叠物只有数量),所以只读三列。
-	rows, e := s.db.QueryContext(ctx, "SELECT slot,template,quantity FROM vault_stackables WHERE character_id=? ORDER BY slot", role)
-	if e != nil {
-		return 0, nil, e
-	}
-	for rows.Next() {
-		i := Item{Space: VaultSpace}
-		if e = rows.Scan(&i.Slot, &i.Template, &i.Quantity); e != nil {
-			rows.Close()
-			return 0, nil, e
-		}
-		out = append(out, i)
-	}
-	e = rows.Err()
-	rows.Close()
-	if e != nil {
-		return 0, nil, e
-	}
-	gear, e := s.db.QueryContext(ctx, "SELECT slot,template,durability FROM items WHERE character_id=? AND space=? ORDER BY slot", role, VaultSpace)
-	if e != nil {
-		return 0, nil, e
-	}
-	defer gear.Close()
-	for gear.Next() {
-		i := Item{Space: VaultSpace, Quantity: 0}
-		if e = gear.Scan(&i.Slot, &i.Template, &i.Durability); e != nil {
-			return 0, nil, e
-		}
-		out = append(out, i)
-	}
-	if e = gear.Err(); e != nil {
-		return 0, nil, e
-	}
-	sortVaultItems(out)
-	return slots, out, nil
+	return "stackable_items"
 }
 
 func sortVaultItems(items []Item) {
@@ -150,9 +124,9 @@ func sortVaultItems(items []Item) {
 // spaceItemAt 读取某个容器格位上的物品。空间 0 复用既有的背包读取
 // (items 表空间 0 + stackable_items),空间 2 读金库(items 空间 2 + vault_stackables)。
 func spaceItemAt(ctx context.Context, tx *sql.Tx, role int64, space byte, slot uint16) (Item, bool, error) {
-	if space == VaultSpace {
+	if IsVaultSpace(space) {
 		i := Item{Space: space, Slot: slot}
-		e := tx.QueryRowContext(ctx, "SELECT template,quantity FROM vault_stackables WHERE character_id=? AND slot=?", role, slot).Scan(&i.Template, &i.Quantity)
+		e := tx.QueryRowContext(ctx, "SELECT template,quantity FROM "+stackTable(space)+" WHERE character_id=? AND slot=?", role, slot).Scan(&i.Template, &i.Quantity)
 		if e == nil {
 			return i, true, nil
 		}
@@ -173,33 +147,51 @@ func spaceItemAt(ctx context.Context, tx *sql.Tx, role int64, space byte, slot u
 }
 
 func clearSpaceSlot(ctx context.Context, tx *sql.Tx, role int64, space byte, slot uint16) error {
-	if space == VaultSpace {
-		if _, e := tx.ExecContext(ctx, "DELETE FROM vault_stackables WHERE character_id=? AND slot=?", role, slot); e != nil {
-			return e
-		}
-		_, e := tx.ExecContext(ctx, "DELETE FROM items WHERE character_id=? AND space=? AND slot=?", role, space, slot)
-		return e
-	}
-	if _, e := tx.ExecContext(ctx, "DELETE FROM stackable_items WHERE character_id=? AND slot=?", role, slot); e != nil {
-		return e
-	}
-	_, e := tx.ExecContext(ctx, "DELETE FROM items WHERE character_id=? AND space=? AND slot=?", role, space, slot)
+	_, e := tx.ExecContext(ctx, "DELETE FROM "+stackTable(space)+" WHERE character_id=? AND slot=?", role, slot)
 	return e
 }
 
 func writeStackable(ctx context.Context, tx *sql.Tx, role int64, space byte, slot uint16, template, quantity uint32) error {
-	if space == VaultSpace {
-		_, e := tx.ExecContext(ctx, "INSERT INTO vault_stackables(character_id,slot,template,quantity) VALUES(?,?,?,?) ON CONFLICT(character_id,slot) DO UPDATE SET template=excluded.template,quantity=excluded.quantity", role, slot, template, quantity)
+	if space == 0 {
+		if _, shared, err := creditSharedCN(ctx, tx, role, template, quantity); shared || err != nil {
+			return err
+		}
+	}
+	_, e := tx.ExecContext(ctx, "INSERT INTO "+stackTable(space)+"(character_id,slot,template,quantity) VALUES(?,?,?,?) ON CONFLICT(character_id,slot) DO UPDATE SET template=excluded.template,quantity=excluded.quantity", role, slot, template, quantity)
+	return e
+}
+
+func relocateVaultEquipment(ctx context.Context, tx *sql.Tx, id, from, to int64, ep VaultEndpoint) error {
+	result, e := tx.ExecContext(ctx, "UPDATE items SET character_id=?,space=?,slot=? WHERE id=? AND character_id=?", to, ep.Space, ep.Slot, id, from)
+	if e != nil {
 		return e
 	}
-	_, e := tx.ExecContext(ctx, "INSERT INTO stackable_items(character_id,slot,template,quantity) VALUES(?,?,?,?) ON CONFLICT(character_id,slot) DO UPDATE SET template=excluded.template,quantity=excluded.quantity", role, slot, template, quantity)
+	if n, e := result.RowsAffected(); e != nil || n != 1 {
+		return fmt.Errorf("vault equipment changed")
+	}
+	if from != to {
+		_, e = tx.ExecContext(ctx, "UPDATE item_growth SET character_id=? WHERE item_id=? AND character_id=?", to, id, from)
+	}
 	return e
+}
+
+func (s *Store) canVaultMove(def catalog.Item, from, to byte) bool {
+	if !IsVaultSpace(to) || from == to {
+		return true
+	}
+	if def.Kind == "[quest]" || def.Kind == "[odd]" || def.ID == 1 {
+		return false
+	}
+	if s.vaultScripts != nil {
+		return s.vaultScripts.CanDepositInVault(def, to == AccountVaultSpace)
+	}
+	return to != AccountVaultSpace || len(def.Source.Cells) > 0 && catalog.CanDepositVaultScript(def.Source, def.Stackable, true)
 }
 
 // vaultPlaceable 判定某个格位能不能放这件物品:空间 2 只受容量限制(金库本身不分页),
 // 空间 0 沿用 clientside 已经实测过的分页规则(见 compatibleBagSlot 的取证注释)。
 func vaultPlaceable(space byte, def catalog.Item, slot uint16, vaultSlots uint16) bool {
-	if space == VaultSpace {
+	if IsVaultSpace(space) {
 		return int(slot) < int(vaultSlots)
 	}
 	return compatibleBagSlot(def, slot)
@@ -212,10 +204,10 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 	if role <= 0 {
 		return out, fmt.Errorf("vault move owner required")
 	}
-	if src.Space != VaultSpace && dst.Space != VaultSpace {
+	if !IsVaultSpace(src.Space) && !IsVaultSpace(dst.Space) {
 		return out, fmt.Errorf("vault move requires the vault container")
 	}
-	if (src.Space != VaultSpace && src.Space != 0) || (dst.Space != VaultSpace && dst.Space != 0) {
+	if (!IsVaultSpace(src.Space) && src.Space != 0) || (!IsVaultSpace(dst.Space) && dst.Space != 0) {
 		return out, fmt.Errorf("unsupported vault move spaces %d->%d", src.Space, dst.Space)
 	}
 	if src.Space == dst.Space && src.Slot == dst.Slot {
@@ -235,15 +227,19 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 	if e = s.ensureVaultTables(ctx, tx); e != nil {
 		return out, e
 	}
-	slots, e := s.vaultSlots(ctx, tx, role)
+	from, e := s.vaultAddress(ctx, tx, role, src.Space)
 	if e != nil {
 		return out, e
 	}
-	a, ap, e := spaceItemAt(ctx, tx, role, src.Space, src.Slot)
+	to, e := s.vaultAddress(ctx, tx, role, dst.Space)
 	if e != nil {
 		return out, e
 	}
-	b, bp, e := spaceItemAt(ctx, tx, role, dst.Space, dst.Slot)
+	a, ap, e := spaceItemAt(ctx, tx, from.owner, src.Space, src.Slot)
+	if e != nil {
+		return out, e
+	}
+	b, bp, e := spaceItemAt(ctx, tx, to.owner, dst.Space, dst.Slot)
 	if e != nil {
 		return out, e
 	}
@@ -256,6 +252,7 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 	if !ap {
 		a, b, ap, bp = b, a, bp, ap
 		src, dst = dst, src
+		from, to = to, from
 	}
 	if dst.Space == 0 {
 		if e = checkInventoryDestination(ctx, tx, role, dst.Slot); e != nil {
@@ -266,13 +263,13 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 	if !ok {
 		return out, fmt.Errorf("vault item is absent from the source catalog")
 	}
-	if !vaultPlaceable(src.Space, def, src.Slot, slots) || !vaultPlaceable(dst.Space, def, dst.Slot, slots) {
+	if def.ID != a.Template || def.Stackable != (a.ID == 0) || !s.canVaultMove(def, src.Space, dst.Space) || !vaultPlaceable(src.Space, def, src.Slot, from.slots) || !vaultPlaceable(dst.Space, def, dst.Slot, to.slots) {
 		return out, fmt.Errorf("source item is not allowed in this container slot")
 	}
 	if bp {
 		other, ok := lookup(b.Template)
-		if !ok || other.Stackable != def.Stackable ||
-			!vaultPlaceable(dst.Space, other, dst.Slot, slots) || !vaultPlaceable(src.Space, other, src.Slot, slots) {
+		if !ok || other.ID != b.Template || other.Stackable != (b.ID == 0) || !s.canVaultMove(other, dst.Space, src.Space) || other.Stackable != def.Stackable ||
+			!vaultPlaceable(dst.Space, other, dst.Slot, to.slots) || !vaultPlaceable(src.Space, other, src.Slot, from.slots) {
 			return out, fmt.Errorf("destination item is not allowed in the source container slot")
 		}
 	}
@@ -288,15 +285,15 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 		}
 		// 中转惯例与 MoveBagSlotsWith 一致:先把源实例停到本空间 -1,再把目标实例
 		// 挪到源格,最后把源实例写到目标格,避免 (character_id,space,slot) 唯一键碰撞。
-		if _, e = tx.ExecContext(ctx, "UPDATE items SET slot=-1 WHERE id=? AND character_id=?", a.ID, role); e != nil {
+		if _, e = tx.ExecContext(ctx, "UPDATE items SET slot=-1 WHERE id=? AND character_id=?", a.ID, from.owner); e != nil {
 			return out, e
 		}
 		if bp {
-			if _, e = tx.ExecContext(ctx, "UPDATE items SET space=?,slot=? WHERE id=? AND character_id=?", src.Space, src.Slot, b.ID, role); e != nil {
+			if e = relocateVaultEquipment(ctx, tx, b.ID, to.owner, from.owner, src); e != nil {
 				return out, e
 			}
 		}
-		if _, e = tx.ExecContext(ctx, "UPDATE items SET space=?,slot=? WHERE id=? AND character_id=?", dst.Space, dst.Slot, a.ID, role); e != nil {
+		if e = relocateVaultEquipment(ctx, tx, a.ID, from.owner, to.owner, dst); e != nil {
 			return out, e
 		}
 		out.Amount = 1
@@ -326,16 +323,16 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 			if moved != a.Quantity {
 				return out, fmt.Errorf("partial swap of different stacks unsupported")
 			}
-			if e = clearSpaceSlot(ctx, tx, role, src.Space, src.Slot); e != nil {
+			if e = clearSpaceSlot(ctx, tx, from.owner, src.Space, src.Slot); e != nil {
 				return out, e
 			}
-			if e = clearSpaceSlot(ctx, tx, role, dst.Space, dst.Slot); e != nil {
+			if e = clearSpaceSlot(ctx, tx, to.owner, dst.Space, dst.Slot); e != nil {
 				return out, e
 			}
-			if e = writeStackable(ctx, tx, role, dst.Space, dst.Slot, a.Template, a.Quantity); e != nil {
+			if e = writeStackable(ctx, tx, to.owner, dst.Space, dst.Slot, a.Template, a.Quantity); e != nil {
 				return out, e
 			}
-			if e = writeStackable(ctx, tx, role, src.Space, src.Slot, b.Template, b.Quantity); e != nil {
+			if e = writeStackable(ctx, tx, from.owner, src.Space, src.Slot, b.Template, b.Quantity); e != nil {
 				return out, e
 			}
 			out.Amount = 0 // 整叠互换,native 以 0 表示"没有净移动数量"
@@ -352,24 +349,37 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 			}
 			remaining := a.Quantity - moved
 			if remaining == 0 {
-				if e = clearSpaceSlot(ctx, tx, role, src.Space, src.Slot); e != nil {
+				if e = clearSpaceSlot(ctx, tx, from.owner, src.Space, src.Slot); e != nil {
 					return out, e
 				}
-			} else if e = writeStackable(ctx, tx, role, src.Space, src.Slot, a.Template, remaining); e != nil {
+			} else if e = writeStackable(ctx, tx, from.owner, src.Space, src.Slot, a.Template, remaining); e != nil {
 				return out, e
 			}
 			total := moved
 			if bp {
 				total += b.Quantity
 			}
-			if e = writeStackable(ctx, tx, role, dst.Space, dst.Slot, a.Template, total); e != nil {
+			if e = writeStackable(ctx, tx, to.owner, dst.Space, dst.Slot, a.Template, total); e != nil {
 				return out, e
 			}
 			out.Amount = moved
 		}
 	}
 	for j, ep := range []VaultEndpoint{src, dst} {
-		item, present, readErr := spaceItemAt(ctx, tx, role, ep.Space, ep.Slot)
+		owner := [2]int64{from.owner, to.owner}[j]
+		item, present, readErr := spaceItemAt(ctx, tx, owner, ep.Space, ep.Slot)
+		if readErr == nil && present && item.ID != 0 {
+			all, err := inventoryItems(ctx, tx, owner)
+			if err != nil {
+				return out, err
+			}
+			for _, full := range all {
+				if full.ID == item.ID {
+					item = full
+					break
+				}
+			}
+		}
 		if readErr != nil {
 			return out, readErr
 		}

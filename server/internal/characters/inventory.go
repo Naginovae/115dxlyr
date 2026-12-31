@@ -23,6 +23,8 @@ type Item struct {
 	State []byte
 	// Creature is set only on a hatched pet. Equipment never gets a key.
 	Creature *CreatureState
+	// AvatarLook is resolved from the linked bag instance, never the clone's state.
+	AvatarLook AvatarLook `json:"-"`
 }
 
 func (s *Store) TotalExperience(ctx context.Context, role int64) (uint64, error) {
@@ -41,6 +43,7 @@ func (s *Store) OpenGameplay(ctx context.Context) error {
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT,character_id INTEGER NOT NULL,space INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,durability INTEGER NOT NULL,origin TEXT NOT NULL UNIQUE,UNIQUE(character_id,space,slot))`,
 		creatureSchema,
+		avatarLookCleanup,
 		`CREATE TABLE IF NOT EXISTS item_random_options(item_id INTEGER PRIMARY KEY,option_count INTEGER NOT NULL,type0 INTEGER NOT NULL,type1 INTEGER NOT NULL,type2 INTEGER NOT NULL,value10 INTEGER NOT NULL,value11 INTEGER NOT NULL,value12 INTEGER NOT NULL,value20 INTEGER NOT NULL,value21 INTEGER NOT NULL,value22 INTEGER NOT NULL,source TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS experience(character_id INTEGER PRIMARY KEY,total INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS gameplay_events(event_key TEXT PRIMARY KEY,character_id INTEGER NOT NULL,experience_delta INTEGER NOT NULL)`} {
@@ -51,10 +54,8 @@ func (s *Store) OpenGameplay(ctx context.Context) error {
 	if _, e := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS tutorial_progress(character_id INTEGER PRIMARY KEY,source TEXT NOT NULL,room INTEGER NOT NULL,complete INTEGER NOT NULL DEFAULT 0)`); e != nil {
 		return e
 	}
-	for _, q := range []string{`CREATE TABLE IF NOT EXISTS stackable_items(character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(character_id,slot))`, `CREATE TABLE IF NOT EXISTS stackable_pickups(origin TEXT PRIMARY KEY,character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL)`} {
-		if _, e := s.db.ExecContext(ctx, q); e != nil {
-			return e
-		}
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS stackable_pickups(origin TEXT PRIMARY KEY,character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL)`); err != nil {
+		return err
 	}
 	// item_growth holds the 212-byte equipment state channel keyed by the
 	// stable items.id. item_use_replay records the first successful request
@@ -101,11 +102,14 @@ func inventoryItems(ctx context.Context, q interface {
 	rows, e := q.QueryContext(ctx, `SELECT i.id,i.space,i.slot,i.template,i.durability,0,
 		coalesce(r.option_count,0),coalesce(r.type0,0),coalesce(r.type1,0),coalesce(r.type2,0),
 		coalesce(r.value10,0),coalesce(r.value11,0),coalesce(r.value12,0),coalesce(r.value20,0),coalesce(r.value21,0),coalesce(r.value22,0),
-		g.state,coalesce(c.creature_key,0),coalesce(c.satiety,0),coalesce(c.experience,0),coalesce(c.level,0),coalesce(c.name,'')
+		g.state,coalesce(c.creature_key,0),coalesce(c.satiety,0),coalesce(c.experience,0),coalesce(c.level,0),coalesce(c.name,''),
+		coalesce(look.id,0),coalesce(look.template,0),coalesce(look.slot,0)
 		FROM items i LEFT JOIN item_random_options r ON r.item_id=i.id LEFT JOIN item_growth g ON g.item_id=i.id AND g.character_id=i.character_id
 		LEFT JOIN item_creature c ON c.item_id=i.id
+		LEFT JOIN avatar_looks a ON a.clone_id=i.id AND i.space=3 AND i.slot BETWEEN 0 AND 11
+		LEFT JOIN items look ON look.id=a.look_id AND look.space=1 AND look.character_id=i.character_id
 		WHERE i.character_id=?
-		UNION ALL SELECT 0,0,slot,template,0,quantity,0,0,0,0,0,0,0,0,0,0,NULL,0,0,0,0,'' FROM stackable_items WHERE character_id=? ORDER BY 2,3`, role, role)
+		UNION ALL SELECT 0,0,slot,template,0,quantity,0,0,0,0,0,0,0,0,0,0,NULL,0,0,0,0,'',0,0,0 FROM carried_stacks_cn WHERE character_id=? ORDER BY 2,3`, role, role)
 	if e != nil {
 		return nil, e
 	}
@@ -116,7 +120,8 @@ func inventoryItems(ctx context.Context, q interface {
 		var count, t0, t1, t2, a0, a1, a2, b0, b1, b2 uint8
 		var state []byte
 		var pet CreatureState
-		if e = rows.Scan(&i.ID, &i.Space, &i.Slot, &i.Template, &i.Durability, &i.Quantity, &count, &t0, &t1, &t2, &a0, &a1, &a2, &b0, &b1, &b2, &state, &pet.Key, &pet.Satiety, &pet.Experience, &pet.Level, &pet.Name); e != nil {
+		if e = rows.Scan(&i.ID, &i.Space, &i.Slot, &i.Template, &i.Durability, &i.Quantity, &count, &t0, &t1, &t2, &a0, &a1, &a2, &b0, &b1, &b2, &state, &pet.Key, &pet.Satiety, &pet.Experience, &pet.Level, &pet.Name,
+			&i.AvatarLook.ID, &i.AvatarLook.Template, &i.AvatarLook.Slot); e != nil {
 			return nil, e
 		}
 		if pet.Key != 0 {

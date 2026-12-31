@@ -82,12 +82,13 @@ func relocateReceipts(ctx context.Context, tx *sql.Tx, role int64, src, dst uint
 //	b[14..18] to 物品模板号(空位为 0)
 //	b[18..22] 必须为 0
 //	b[22..26] 必须为 0xffffffff
-//	b[26..32] 必须为 0
+//	b[28] 为 1 时仅允许解除装扮克隆，其余对齐字节必须为 0
 type BagMove struct {
 	FromSpace, ToSpace byte
 	FromSlot, ToSlot   uint16
 	FromID, ToID       uint32
 	Amount             uint32
+	ClearAppearance    bool
 }
 
 func DecodeBagMove(b []byte) (BagMove, error) {
@@ -98,7 +99,12 @@ func DecodeBagMove(b []byte) (BagMove, error) {
 	if binary.LittleEndian.Uint32(b[18:]) != 0 || binary.LittleEndian.Uint32(b[22:]) != ^uint32(0) {
 		return m, fmt.Errorf("unsupported item move option")
 	}
-	for _, v := range b[26:] {
+	for i, v := range b[26:] {
+		if i == 2 && v == 1 && b[0] == 1 && b[11] == 3 && binary.LittleEndian.Uint16(b[12:]) < 12 &&
+			binary.LittleEndian.Uint32(b[3:]) == 0 && binary.LittleEndian.Uint32(b[14:]) != 0 {
+			m.ClearAppearance = true
+			continue
+		}
 		if v != 0 {
 			return m, fmt.Errorf("unknown item move alignment")
 		}

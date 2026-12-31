@@ -156,7 +156,9 @@ func (s *Store) PurchaseShopProduct(ctx context.Context, role int64, price, gold
 	if e != nil {
 		return 0, granted, e
 	}
-	if def.Stackable && IsFixedInventoryTicket(def.Template) {
+	if def.VaultCommodity != 0 {
+		granted, e = s.purchaseVault(ctx, tx, role, def, count)
+	} else if def.Stackable && IsFixedInventoryTicket(def.Template) {
 		_, e = upgradeInventoryPurchase(ctx, tx, role, def.Template, count)
 		granted = Item{Template: def.Template, Quantity: count}
 	} else if def.Stackable && s.IsShopContract(def.Template) {
@@ -191,13 +193,14 @@ func (s *Store) PurchaseShopProduct(ctx context.Context, role int64, price, gold
 
 // ItemPlacement 是"落位"需要的最小信息,由调用方按当前 PVF 解析后传入。
 type ItemPlacement struct {
-	SeasonQuota *SeasonQuota567
-	Template    uint32
-	Stackable   bool
-	StackLimit  uint32
-	SlotMin     uint16
-	SlotMax     uint16
-	Durability  uint16
+	VaultCommodity uint32 // server-quoted CN storage upgrade, applied on purchase
+	SeasonQuota    *SeasonQuota567
+	Template       uint32
+	Stackable      bool
+	StackLimit     uint32
+	SlotMin        uint16
+	SlotMax        uint16
+	Durability     uint16
 	// Avatar 为真时落**装扮背包(空间 1)**:时装不在主背包里,不能按主背包的页码放。
 	Avatar bool
 }

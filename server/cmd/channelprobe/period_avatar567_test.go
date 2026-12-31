@@ -88,7 +88,7 @@ func TestPeriodAvatar567Checkpoint(t *testing.T) {
 				m.FromSpace, m.ToSpace = m.ToSpace, m.FromSpace
 				m.FromSlot, m.ToSlot = m.ToSlot, m.FromSlot
 			}
-			view, e := moveAvatarWithPreview(db, r, m, entry, trees)
+			view, e := moveAvatarWithPreview(db, r, m, entry, trees, lookup)
 			check(e)
 			if len(view.frames) != 5 || len(view.frames[0].Body) != 227 || binary.LittleEndian.Uint32(view.destination[56:]) != math.MaxInt32 || !bytes.Equal(view.frames[3].Body, snapshot()) {
 				t.Fatalf("incomplete appearance refresh on slot %d, off=%v", slot, off)

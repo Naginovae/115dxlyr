@@ -198,6 +198,12 @@ func (s *Store) CommitUpgradeTicketOnce(ctx context.Context, c UpgradeTicketComm
 	}
 
 	for _, d := range c.Stackables {
+		if IsSharedSlotCN(d.Slot) {
+			if e = debitSharedDeltaCN(ctx, tx, c.CharacterID, d); e != nil {
+				return out, e
+			}
+			continue
+		}
 		var template uint32
 		var quantity uint32
 		e = tx.QueryRowContext(ctx, `SELECT template,quantity FROM stackable_items WHERE character_id=? AND slot=?`,
@@ -256,6 +262,16 @@ func (s *Store) CommitUpgradeTicketOnce(ctx context.Context, c UpgradeTicketComm
 	}
 
 	for _, g := range c.StackableGrants {
+		if item, shared, err := creditSharedCN(ctx, tx, c.CharacterID, g.Template, g.Quantity); err != nil {
+			return out, err
+		} else if shared {
+			if item.Slot != g.Slot || item.Quantity-g.Quantity != g.Before {
+				return out, fmt.Errorf("shared material reward %d changed before commit", g.Template)
+			}
+			continue
+		} else if IsSharedSlotCN(g.Slot) {
+			return out, fmt.Errorf("reserved material slot %d", g.Slot)
+		}
 		if g.Merge {
 			var template, quantity uint32
 			e = tx.QueryRowContext(ctx, `SELECT template,quantity FROM stackable_items WHERE character_id=? AND slot=?`,

@@ -271,6 +271,11 @@ func main() {
 	if e = store.OpenGameplay(context.Background()); e != nil {
 		panic(e)
 	}
+	if cn56 {
+		if e = store.EnableSharedMaterialsCN(context.Background()); e != nil {
+			panic(e)
+		}
+	}
 	if login567 {
 		if err := store.OpenOdyssey567(context.Background()); err != nil {
 			panic(err)
@@ -658,6 +663,13 @@ func main() {
 	//
 	// 定义在 main 的作用域里(而不是连接处理器内部),是为了让 entry.go 的入口投递也能
 	// 通过 itemByTemplate 用到同一份判定(见 itemclass.go)。
+	if cn56 && pvfArchive != nil {
+		rules, vaultErr := catalog.ImportAccountVault(pvfArchive, ceraShop)
+		if vaultErr != nil {
+			fmt.Fprintln(os.Stderr, "account vault upgrades unavailable:", vaultErr)
+		}
+		store.ConfigureVaultCN(rules, upgradeTickets)
+	}
 	danjinBonuses, e := loadDanjinBonuses(pvfArchive, ceraShop)
 	if e != nil {
 		panic(e)
@@ -695,9 +707,14 @@ func main() {
 	var historyBoosters historyBoosters567
 	var fonts567 historyFonts567
 	if cn567 && *ceraShopPath != "off" {
-		season567, e = loadSeasonShop567(filepath.Join(filepath.Dir(*events567Path), "season-shop-56715.db"), &ceraShop, &gameplay, upgradeTickets, starter)
+		season567, e = loadSeasonShop567(filepath.Join(filepath.Dir(*events567Path), "season-shop-56715.db"), &ceraShop, &gameplay, upgradeTickets, starter, pvfArchive)
 		if e != nil {
 			panic(e)
+		}
+		if season567.devil != nil {
+			if err := store.OpenDevilContracts(context.Background(), season567.devil); err != nil {
+				panic(err)
+			}
 		}
 		historyProducts, e = catalog.LoadHistoryShop567(filepath.Join(filepath.Dir(*events567Path), "history-shop-56715.json"), upgradeTickets)
 		if e != nil {
@@ -1149,6 +1166,7 @@ func main() {
 				defer disconnected()
 				course := conquests[c.Type]
 				var skillMaterials skillMaterialUse
+				var vaultSession vaultSessionCN
 				var emblemSession emblemSession567
 				var artifactSession artifactSession567
 				var championshipShop championshipShopSession567
@@ -1191,6 +1209,23 @@ func main() {
 					}
 					return err
 				}
+				var weekly conquestPanel
+				canSyncConquests := func(r characters.Role) bool {
+					return cn56 && len(conquests) > 0 && *entryLimit == 0 && r.Mode != characters.CharacterModeOdyssey && r.Level >= 115
+				}
+				loadConquestPanel := func(r characters.Role, now time.Time) {
+					weekly = conquestPanel{}
+					if !canSyncConquests(r) {
+						return
+					}
+					p, err := conquests.panel(context.Background(), store, r.ID, now)
+					if err != nil {
+						event(map[string]any{"kind": "conquest_counts_error", "role": r.ID, "error": err.Error()})
+						weekly = conquestPanel{owner: r.ID, until: now.Add(time.Minute)}
+						return
+					}
+					weekly = p
+				}
 				writePacket := func(kind byte, id uint16, payload []byte) error {
 					if kind == 0 && id == 2 {
 						var err error
@@ -1205,6 +1240,9 @@ func main() {
 						if selected != nil && gamewire.IsEntry565ActorDetail(payload) && binary.LittleEndian.Uint16(payload[257:]) == uint16(selected.ID) {
 							if err = trial.applyCombat(tutorialSession, selected.ID, payload); err != nil {
 								return err
+							}
+							if weekly.owner == selected.ID && len(weekly.rows) != 0 && !gamewire.SetActorConquestCounts565(payload, weekly.rows) {
+								event(map[string]any{"kind": "conquest_inline_counts_skipped", "role": selected.ID})
 							}
 							if cn56 {
 								flags, slotErr := store.EquipmentSlotFlags(context.Background(), selected.ID)
@@ -1333,12 +1371,38 @@ func main() {
 						len(deferredBirth) == 0 && !normalGate && !selectorReturnPending && !landingPending &&
 						nextDungeon == nil && (tutorialSession == nil || !tutorialSession.Active)
 				}
+				var materialRole int64
+				var materialBalances characters.MaterialBalancesCN
+				refreshMaterials := func() error {
+					if !cn56 || selected == nil {
+						return nil
+					}
+					balances, err := store.SharedMaterialsCN(context.Background(), selected.ID)
+					if err != nil {
+						return err
+					}
+					if selected.ID == materialRole && balances == materialBalances {
+						return nil
+					}
+					if err = writePacket(0, 13, gamewire.SharedMaterialListCN(balances)); err != nil {
+						return err
+					}
+					materialRole, materialBalances = selected.ID, balances
+					return nil
+				}
 				send := func(kind byte, id uint16, payload []byte) error {
+					mainList := cn56 && kind == 0 && (id == 13 || id == 14) && len(payload) >= 3 && payload[0] == 0
+					if mainList && id == 14 && len(payload) == 3 && binary.LittleEndian.Uint16(payload[1:]) == 0 {
+						return refreshMaterials()
+					}
 					if kind == 0 && id == 2 && selected != nil && medicineState.speedRole != 0 {
 						payload = medicineState.detail(payload, selected.ID, medicineTown(), time.Now())
 					}
 					if err := writePacket(kind, id, payload); err != nil {
 						return err
+					}
+					if mainList {
+						return refreshMaterials()
 					}
 					if !cn56 || kind != 0 || id != 36 || selected == nil {
 						return nil
@@ -1404,6 +1468,7 @@ func main() {
 					mailAlarmRole, mailAlarmCount = selected.ID, count
 					return p.ID == 0 || send(p.Kind, p.ID, p.Body) == nil
 				}
+				devil := devilSession{store: store, send: send, log: event, alarm: sendCNAlarm, lookup: catalogItem}
 				recoverCNMail := func(role int64) {
 					sent, pending, err := store.MailOrderDrops(context.Background(), role, "")
 					if sent > 0 || pending > 0 || err != nil {
@@ -1420,6 +1485,16 @@ func main() {
 							return false
 						}
 					}
+					return true
+				}
+				sendConquestPanel := func(reason string) bool {
+					if selected == nil || weekly.owner != selected.ID || len(weekly.rows) == 0 {
+						return true
+					}
+					if !sendRaid(weekly.packets) {
+						return false
+					}
+					event(map[string]any{"kind": "conquest_counts_sent", "reason": reason, "role": selected.ID, "counters": weekly.rows})
 					return true
 				}
 				sendCombos := func(role characters.Role, trees [2][]gamewire.Skill) bool {
@@ -1486,7 +1561,7 @@ func main() {
 						selected.Fame, _ = wornFame567(items, selected.Level)
 						townSession.Role.Fame = selected.Fame
 					}
-					before, firstReward := conquest.scene, conquest.result == nil
+					before, firstReward, wasPaid := conquest.scene, conquest.result == nil, conquest.paid
 					if id == 12 && conquest.key == 0 {
 						if saved, e := resumedConquests.restore(now, client, &conquest); e != nil {
 							return send(0, 12, entryNotice(actor, e)) == nil
@@ -1532,6 +1607,12 @@ func main() {
 						}
 					}
 					event(map[string]any{"kind": "conquest_handled", "command": id, "role": selected.ID, "content": course.rule.Content, "phase": conquest.phase, "stage": conquest.stage, "paid": conquest.paid, "packets": len(packets)})
+					if !wasPaid && conquest.paid || firstReward && conquest.result != nil {
+						loadConquestPanel(*selected, now)
+						if !sendConquestPanel("run") {
+							return false
+						}
+					}
 					if !sendRaid(packets) {
 						return false
 					}
@@ -1910,6 +1991,9 @@ func main() {
 						if send(bag.Kind, bag.ID, bag.Body) != nil {
 							return false
 						}
+						if b := gamewire.AvatarSourcePositions(items, false); b != nil && send(0, 1437, b) != nil {
+							return false
+						}
 						avatarBagPending = false
 						event(map[string]any{"kind": "avatar_inventory_restored", "role": selected.ID, "reason": reason, "rows": binary.LittleEndian.Uint16(bag.Body[3:5]), "plain_bytes": len(bag.Body)})
 					}
@@ -2190,6 +2274,10 @@ func main() {
 					if cn56 {
 						cnMailReady, mailAlarmRole, mailAlarmCount = false, 0, -1
 						recoverCNMail(r.ID)
+						if err := store.ReconcileSharedMaterialsCN(context.Background(), r.ID); err != nil {
+							event(map[string]any{"kind": "shared_material_restore_error", "role": r.ID, "error": err.Error()})
+							return false
+						}
 					}
 					coins, err := store.NormalizeReviveCoins(context.Background(), r.ID)
 					if err != nil {
@@ -2404,6 +2492,8 @@ func main() {
 						}
 					}
 					selected = &r
+					materialRole = 0 // same-role re-entry also rebuilds the client inventory
+					loadConquestPanel(r, time.Now())
 					seonSent = 0
 					artifactSession = artifactSession567{}
 					if login567 {
@@ -2454,6 +2544,14 @@ func main() {
 							}
 						} else {
 							restoreLate = true
+						}
+					}
+					if cn56 && *entryLimit == 0 {
+						vaultSession = vaultSessionCN{}
+						plan, err = withVaultsCN(store, r.ID, plan)
+						if err != nil {
+							event(map[string]any{"kind": "vault_restore_error", "error": err.Error()})
+							return false
 						}
 					}
 					entryPlanSent := 0
@@ -2508,6 +2606,9 @@ func main() {
 					if *entryLimit > 0 && entryPlanSent >= *entryLimit {
 						event(map[string]any{"kind": "entry_prefix_only", "packets": entryPlanSent, "role": r.ID})
 						return true
+					}
+					if !sendConquestPanel("entry") {
+						return false
 					}
 					if cn56 && !keyboardSent && *entryLimit == 0 {
 						if err := restoreHotkeysCN(context.Background(), store, r.ID, send); err != nil {
@@ -2664,9 +2765,7 @@ func main() {
 					if (!cn567 || c.Type == 22) && raids.allowTown(c.Type, catalog.Destiny3Town) {
 						openEvents = destiny3TownEvents(destiny3Enabled, openEvents)
 					}
-					if raid.judgment != nil {
-						openEvents = raidModeEvents565(c.Type, raid.rule.Raid, openEvents)
-					}
+					openEvents = raid.pickerEvents565(c.Type, openEvents)
 					openEvents, calendar := activities.loginList(c.Type, openEvents)
 					if len(openEvents) > 0 {
 						payload108, buildErr := gamewire.CalendarEvents565(openEvents, calendar)
@@ -2708,6 +2807,9 @@ func main() {
 							event(map[string]any{"kind": "contract_restore_error", "error": err.Error()})
 							return false
 						}
+					}
+					if season567 != nil && season567.devil != nil && !devil.refresh(r.ID, true) {
+						return false
 					}
 					// CN town entry already delivered quests before world initialization.
 					if restoreLate {
@@ -2769,6 +2871,7 @@ func main() {
 					conquest = conquestSession{}
 					skipGate = storySkipGate{}
 					selected = nil
+					weekly = conquestPanel{}
 					artifactSession = artifactSession567{}
 					currentSkillTrees = [2][]gamewire.Skill{}
 					tutorialSession = nil
@@ -2983,6 +3086,12 @@ func main() {
 							event(map[string]any{"kind": "raid_roster_moved", "channel_type": c.Type, "raid": raid.rule.Raid, "role": selected.ID, "group": raid.roster.Key, "from": previous, "area": raid.roster.Area, "party": raid.roster.Party})
 						}
 					}
+					if selected != nil && canSyncConquests(*selected) && (weekly.owner != selected.ID || !time.Now().Before(weekly.until)) {
+						loadConquestPanel(*selected, time.Now())
+						if !sendConquestPanel("refresh") {
+							return
+						}
+					}
 					if at := conquest.timer(); !at.IsZero() && !time.Now().Before(at) {
 						if !conquestRequest(0, nil) {
 							return
@@ -3134,7 +3243,11 @@ func main() {
 					// Current card flow auto-selects the free row after four seconds;
 					// use the socket deadline as this session's single-threaded timer.
 					deadline := autoCardAt
-					for _, at := range []time.Time{nextDungeonAt, wornFallbackAt, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until} {
+					var panelAt time.Time
+					if selected != nil && canSyncConquests(*selected) && weekly.owner == selected.ID {
+						panelAt = weekly.until
+					}
+					for _, at := range []time.Time{nextDungeonAt, wornFallbackAt, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until, panelAt} {
 						if !at.IsZero() && (deadline.IsZero() || at.Before(deadline)) {
 							deadline = at
 						}
@@ -3143,6 +3256,9 @@ func main() {
 					frame, e := frames.Read(conn)
 					if e != nil {
 						if ne, ok := e.(net.Error); ok && ne.Timeout() {
+							if !panelAt.IsZero() && !time.Now().Before(panelAt) {
+								continue
+							}
 							if !medicineState.until.IsZero() && !time.Now().Before(medicineState.until) {
 								continue
 							}
@@ -3345,6 +3461,33 @@ func main() {
 							return
 						}
 						continue
+					}
+					if season567 != nil && season567.devil != nil && selected != nil && frame.Kind == 1 {
+						switch {
+						case frame.ID == 64 && len(plain) >= 11 && store.DevilProduct(binary.LittleEndian.Uint32(plain[7:])):
+							key := fmt.Sprintf("%s:%d", base, binary.LittleEndian.Uint16(frame.Raw[11:]))
+							if !devil.buy(selected.ID, key, plain, wallet, medicineTown()) {
+								return
+							}
+							continue
+						case frame.ID == 897 && len(plain) == 80 && binary.LittleEndian.Uint16(plain) == 1,
+							frame.ID == 23 && devilAutoRepair(plain),
+							frame.ID == 9 && len(plain) == 16 && binary.LittleEndian.Uint16(plain) <= 1:
+							if !devil.service(selected.ID, frame.ID, binary.LittleEndian.Uint16(frame.Raw[11:]), plain, medicineTown(), tutorialSession) {
+								return
+							}
+							continue
+						case frame.ID == 27 && len(plain) == 8 && upgradeTickets != nil:
+							handled, ok := devil.jar(*selected, plain, binary.LittleEndian.Uint16(frame.Raw[11:]), medicineTown(), upgradeTickets, season567.devil)
+							if !ok {
+								return
+							}
+							if handled {
+								continue
+							}
+						case frame.ID == 1270 && !devil.refresh(selected.ID, false):
+							return
+						}
 					}
 					if destiny3Config != nil && c.Type == 22 && selected != nil && frame.Kind == 1 && gamewire.IsDestiny3Change(frame.ID, plain) {
 						ready := townSession != nil && !townSession.Transient && len(deferredBirth) == 0 && !normalGate &&
@@ -5203,6 +5346,23 @@ func main() {
 						}
 						continue
 					}
+					if cn56 && selected != nil && frame.Kind == 1 && isVaultCommandCN(store, frame.ID, plain) {
+						packets, vaultErr := vaultSession.apply(store, selected.ID, frame.ID, binary.LittleEndian.Uint16(frame.Raw[11:13]), plain, medicineTown())
+						if vaultErr != nil {
+							event(map[string]any{"kind": "vault_command_rejected", "command": frame.ID, "error": vaultErr.Error()})
+							if !rejectItem(frame.ID, vaultRefusalCN(frame.ID, plain), vaultErr.Error()) {
+								return
+							}
+							continue
+						}
+						for _, packet := range packets {
+							if send(packet.Kind, packet.ID, packet.Body) != nil {
+								return
+							}
+						}
+						event(map[string]any{"kind": "vault_command_committed", "command": frame.ID, "role": selected.ID})
+						continue
+					}
 					if selected != nil && cn567 && frame.Kind == 1 && (frame.ID == 507 || frame.ID == 1565 || frame.ID == 44) {
 						if login567 {
 							if packets, handled, err := handleOdysseyItem(store, *selected, frame.ID, plain, medicineTown(), upgradeTickets); handled {
@@ -5361,13 +5521,15 @@ func main() {
 							}
 							continue
 						}
-						if frame.ID == 44 && (store.IsShopContract(template) || permanentItems && storeBooster(template)) {
+						if frame.ID == 44 && (store.IsShopContract(template) || store.DevilItem(template) || permanentItems && storeBooster(template)) {
 							slot := binary.LittleEndian.Uint16(plain)
 							var err error
 							var granted []characters.BoosterGranted
 							if raid.roster.Key != 0 && storeBoosterExcludesRaid(template) || dungeon && (!storeBoosterAllowsDungeon(template) || !tutorialSession.Loaded || tutorialSession.PlayerDead()) ||
 								!dungeon && (townSession == nil || normalGate || selectorReturnPending || landingPending || nextDungeon != nil || len(deferredBirth) != 0) {
 								err = fmt.Errorf("selection requires permanent items and town inventory")
+							} else if store.DevilItem(template) {
+								_, err = store.UseDevilItem(context.Background(), selected.ID, slot, template)
 							} else if store.IsShopContract(template) {
 								_, err = store.UseBagContract(context.Background(), selected.ID, slot, template)
 							} else {
@@ -5395,6 +5557,9 @@ func main() {
 								return
 							}
 							if (store.IsShopContract(template) || grantedContract(store, granted)) && sendShopContracts(store, selected.ID, send) != nil {
+								return
+							}
+							if store.DevilItem(template) && !devil.refresh(selected.ID, true) {
 								return
 							}
 							event(map[string]any{"kind": "shop_item_used", "role": selected.ID, "template": template, "grants": len(granted)})
@@ -6059,6 +6224,9 @@ func main() {
 								return
 							}
 						}
+						if useErr == nil && store.DevilItem(result.template) && !devil.refresh(selected.ID, true) {
+							return
+						}
 						if useErr == nil && grantedContract(store, result.grants) && sendShopContracts(store, selected.ID, send) != nil {
 							return
 						}
@@ -6395,7 +6563,13 @@ func main() {
 									def, ok = script, true
 								}
 							}
-							if login567 && odysseyBox(template) {
+							if store.DevilItem(template) {
+								if batch != 1 || selection || !medicineTown() {
+									err = fmt.Errorf("devil item requires a single town use")
+								} else {
+									box, err = store.UseDevilItem(context.Background(), selected.ID, slot, template)
+								}
+							} else if login567 && odysseyBox(template) {
 								box, granted, err = openOdysseyBox(store, questSession.Role, template, plain, upgradeTickets, pvfEquipment, medicineTown())
 							} else if passBoosters.hasBox(template) {
 								if selection || !medicineTown() {
@@ -6524,6 +6698,9 @@ func main() {
 						}
 						gold, _ := store.Gold(context.Background(), selected.ID)
 						if send(0, 13, gamewire.MainInventorySnapshot(items, gold)) != nil {
+							return
+						}
+						if store.DevilItem(template) && !devil.refresh(selected.ID, true) {
 							return
 						}
 						refreshAvatar, refreshPet := selection || season567.hasAvatarRewards(template), passBoosters.isCreature(template) || road != nil && (template == 490044347 || template == 490044362 || template >= 490044358 && template <= 490044361)
@@ -6864,7 +7041,7 @@ func main() {
 							}
 							fromID, toID := normalized.FromID, normalized.ToID
 							dragged, known := catalogItem(fromID)
-							if !known || !avatarTypeRow(fromID) {
+							if !move.ClearAppearance && (!known || !avatarTypeRow(fromID)) {
 								err = fmt.Errorf("space 1/3 move source is not an avatar (kind %q, known=%v)", dragged.Kind, known)
 								break
 							}
@@ -6873,7 +7050,7 @@ func main() {
 								err = fmt.Errorf("space 1/3 move destination is not an avatar (kind %q, known=%v)", held.Kind, known)
 								break
 							}
-							view, wearErr := moveAvatarWithPreview(store, *selected, normalized, actorDetailEntryBody, currentSkillTrees)
+							view, wearErr := moveAvatarWithPreview(store, *selected, normalized, actorDetailEntryBody, currentSkillTrees, pvfEquipment)
 							if wearErr != nil {
 								err = wearErr
 								break
@@ -6888,7 +7065,7 @@ func main() {
 							if questSession != nil && questSession.Role.ID == selected.ID {
 								questSession.Role.Fame = selected.Fame
 							}
-							if send(1, 19, gamewire.ItemMoveAck(move.FromSpace, move.FromSlot, move.ToSpace, move.ToSlot)) != nil {
+							if send(1, 19, gamewire.AvatarMoveAck(move)) != nil {
 								return
 							}
 							for _, p := range view.frames {
@@ -6925,24 +7102,17 @@ func main() {
 								err = fmt.Errorf("space 1/1 move destination is not an avatar (kind %q, known=%v)", held.Kind, known)
 								break
 							}
-							shuffled, shuffleErr := store.SwapEquipmentSlots(context.Background(), selected.ID, 1, srcSlot, 1, dstSlot, srcID, dstID)
+							var view equipmentMoveView
+							shuffled, shuffleErr := store.SwapEquipmentSlots(context.Background(), selected.ID, 1, srcSlot, 1, dstSlot, srcID, dstID,
+								view.prepare(srcSlot, dstSlot, *selected, nil, currentSkillTrees, 0))
 							if shuffleErr != nil {
 								err = shuffleErr
 								break
 							}
 							// 应答与"每件一条包"的约定同 1↔3 分支:行尾 u32 由物品表类型决定
 							// (`avatarTypeRow`),清空的格子写删格行并且**不带**那 4 字节。
-							sourceRow := gamewire.SpaceRow{Record: gamewire.EmptyItemRecord(srcSlot)}
-							if shuffled.DestinationHad {
-								sourceRow = gamewire.SpaceRow{
-									Record:                gamewire.StoredItemRecord(characters.Item{Space: 1, Slot: srcSlot, Template: shuffled.DestinationMoved.Template, Durability: shuffled.DestinationMoved.Durability}),
-									TableTypeAtMostEleven: avatarTypeRow(shuffled.DestinationMoved.Template),
-								}
-							}
-							destinationRow := gamewire.SpaceRow{
-								Record:                gamewire.StoredItemRecord(characters.Item{Space: 1, Slot: dstSlot, Template: shuffled.SourceMoved.Template, Durability: shuffled.SourceMoved.Durability}),
-								TableTypeAtMostEleven: avatarTypeRow(shuffled.SourceMoved.Template),
-							}
+							sourceRow := gamewire.SpaceRow{Record: view.source, TableTypeAtMostEleven: shuffled.DestinationHad}
+							destinationRow := gamewire.SpaceRow{Record: view.destination, TableTypeAtMostEleven: true}
 							if send(1, 19, gamewire.ItemMoveAck(move.FromSpace, move.FromSlot, move.ToSpace, move.ToSlot)) != nil {
 								return
 							}
@@ -6952,9 +7122,18 @@ func main() {
 							if send(0, 14, gamewire.SpaceItemUpdate(1, []gamewire.SpaceRow{destinationRow})) != nil {
 								return
 							}
+							if cn56 {
+								if b := gamewire.AvatarSourcePositions(view.items, false); b != nil && send(0, 1437, b) != nil {
+									return
+								}
+							}
 							event(map[string]any{"kind": "avatar_shuffle_ack", "role": selected.ID, "from": srcSlot, "to": dstSlot, "template": srcID, "destination": dstID})
 							continue
-						case move.FromSpace == characters.VaultSpace || move.ToSpace == characters.VaultSpace:
+						case characters.IsVaultSpace(move.FromSpace) || characters.IsVaultSpace(move.ToSpace):
+							if cn56 && !medicineTown() {
+								err = fmt.Errorf("请在城镇或赛丽亚房间使用金库")
+								break
+							}
 							// **金库存取(空间 2 / Safe)**:此前这条落进 default,把物品拖进
 							// 金库只会拿到拒绝包,东西放不进去。容器号、容量换算与行长度的
 							// 取证见 characters.VaultSpace 与 gamewire.PersonalVault 的注释。
@@ -7034,6 +7213,9 @@ func main() {
 								activity.passGain567(fmt.Sprintf("cube:%s:%d", base, seq), map[string]uint32{"UseSkill_Cube": 1})
 							}
 							if send(1, 18, reply) != nil {
+								return
+							}
+							if useErr == nil && !replay && characters.IsSharedSlotCN(request.Slot) && refreshMaterials() != nil {
 								return
 							}
 							record := map[string]any{"kind": "skill_material", "role": selected.ID, "sequence": seq, "slot": request.Slot, "item": request.Template, "count": request.Count, "replay": replay}
@@ -7186,6 +7368,12 @@ func main() {
 							// 商城物品的种类看它自己的 PVF 脚本(已并进商城目录),
 							// 不去查掉落/任务/商店目录——那两份目录里没有商城货。
 							placement = characters.ItemPlacement{Template: product.ItemID, Stackable: product.Stackable, StackLimit: product.StackLimit}
+							if cn56 && product.Section == "[extend]" && store.IsVaultProduct(product.CommodityID, product.ItemID) {
+								if !medicineTown() {
+									err = fmt.Errorf("请在城镇或赛丽亚房间升级金库")
+								}
+								placement.VaultCommodity = product.CommodityID
+							}
 							placement.SeasonQuota = season567.quota(product.CommodityID, time.Now())
 							switch {
 							case product.Section == "[avatar]":
@@ -7261,6 +7449,18 @@ func main() {
 						}
 						if send(0, 53, gamewire.CeraBalance(after, wallet.Token, wallet.HappyToken)) != nil {
 							return
+						}
+						if placement.VaultCommodity != 0 {
+							packets, vaultErr := vaultUpgradeRepliesCN(store, selected.ID, granted.Space, true)
+							if vaultErr != nil {
+								event(map[string]any{"kind": "vault_purchase_refresh_error", "error": vaultErr.Error()})
+								return
+							}
+							for _, p := range packets {
+								if send(p.Kind, p.ID, p.Body) != nil {
+									return
+								}
+							}
 						}
 						if characters.IsFixedInventoryTicket(product.ItemID) {
 							level, err := store.InventoryExpansion(context.Background(), selected.ID)

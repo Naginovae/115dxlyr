@@ -34,7 +34,7 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 			return nil, fmt.Errorf("invalid creature detail at slot %d", slot)
 		}
 		seen[slot] = true
-		if row.SuppressBlocks || !row.TableTypeAtMostEleven && (len(row.BlockA) != 0 || len(row.BlockB) != 0 || row.Extension != 0) {
+		if row.SuppressBlocks || !row.TableTypeAtMostEleven && (len(row.BlockA) != 0 || len(row.BlockB) != 0 || row.Extension != 0 || row.AvatarLook != 0) {
 			return nil, fmt.Errorf("unsupported equipment detail extensions for slot %d", slot)
 		}
 		for i, value := range r {
@@ -57,6 +57,7 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 		head := make([]byte, 40)
 		head[0] = byte(slot)
 		copy(head[1:12], r[2:13])
+		binary.LittleEndian.PutUint32(head[24:28], row.AvatarLook)
 		binary.LittleEndian.PutUint32(head[28:32], row.Extension)
 		if err := ProjectWornPrefix(r, head); err != nil {
 			return nil, fmt.Errorf("equipment detail slot %d growth prefix: %w", slot, err)

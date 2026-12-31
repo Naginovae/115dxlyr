@@ -60,6 +60,9 @@ func usedBagSlots(ctx context.Context, tx *sql.Tx, role int64) (map[uint32]bool,
 // 缺省/零 [stack limit],按旧端 1.1.0 运行期默认值 catalog.DefaultStackLimit
 // (1,000,000)处理。
 func placeStackable(ctx context.Context, tx *sql.Tx, role int64, template, quantity, stackLimit uint32, slotMin, slotMax uint16, used map[uint32]bool) (Item, error) {
+	if item, shared, err := creditSharedCN(ctx, tx, role, template, quantity); shared || err != nil {
+		return item, err
+	}
 	if template == 1 {
 		item, err := reviveCoinsTx(ctx, tx, role, quantity)
 		if err == nil {

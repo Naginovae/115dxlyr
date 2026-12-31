@@ -91,6 +91,7 @@ func AttachActorBasic565Equipment(base []byte, items []characters.Item) ([]byte,
 		var row [actorBasic565EquipmentRowSize]byte
 		row[0] = byte(item.Slot)
 		binary.LittleEndian.PutUint32(row[1:5], item.Template)
+		binary.LittleEndian.PutUint32(row[22:26], item.AvatarLook.Template)
 		rows = append(rows, row[:]...)
 	}
 	out := make([]byte, 0, len(base)+len(rows))

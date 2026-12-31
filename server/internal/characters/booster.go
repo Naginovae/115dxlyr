@@ -2,6 +2,7 @@ package characters
 
 import (
 	"context"
+	"dnflocal/internal/catalog"
 	"encoding/binary"
 	"fmt"
 	"time"
@@ -38,6 +39,7 @@ type BoosterGranted struct {
 
 // BoosterUse 是一次"使用开箱道具"的完整请求。
 type BoosterUse struct {
+	DoubleJar     bool   // two separate draws from a verified legacy jar
 	Count         uint32 // number of boxes; zero retains the legacy one-box caller
 	Role          int64
 	Origin        string
@@ -75,11 +77,19 @@ func (s *Store) UseBooster(ctx context.Context, u BoosterUse) (Item, []BoosterGr
 	if usedItem.Quantity < u.Count {
 		return usedItem, nil, fmt.Errorf("empty booster stack")
 	}
+	if u.DoubleJar {
+		if u.Count != 1 || len(u.Rewards) != 2 || s.devilContracts == nil || !s.devilContracts.DoubleJars[u.Template] {
+			return usedItem, nil, fmt.Errorf("invalid double jar")
+		}
+		if e = s.useDevil(ctx, tx, u.Role, catalog.DevilJar, time.Now().Unix()); e != nil {
+			return usedItem, nil, e
+		}
+	}
 	if u.Material != 0 {
 		if u.MaterialCount == 0 {
 			return usedItem, nil, fmt.Errorf("material count is required")
 		}
-		rows, e := tx.QueryContext(ctx, "SELECT slot, quantity FROM stackable_items WHERE character_id=? AND template=? ORDER BY quantity DESC", u.Role, u.Material)
+		rows, e := tx.QueryContext(ctx, "SELECT slot, quantity FROM carried_stacks_cn WHERE character_id=? AND template=? ORDER BY quantity DESC", u.Role, u.Material)
 		if e != nil {
 			return usedItem, nil, e
 		}
@@ -116,6 +126,12 @@ func (s *Store) UseBooster(ctx context.Context, u BoosterUse) (Item, []BoosterGr
 				take = remaining
 			}
 			remaining -= take
+			if IsSharedSlotCN(st.slot) {
+				if _, e = debitSharedCN(ctx, tx, u.Role, st.slot, u.Material, take); e != nil {
+					return usedItem, nil, e
+				}
+				continue
+			}
 			if take == st.quantity {
 				if _, e = tx.ExecContext(ctx, "DELETE FROM stackable_items WHERE character_id=? AND slot=?", u.Role, st.slot); e != nil {
 					return usedItem, nil, e

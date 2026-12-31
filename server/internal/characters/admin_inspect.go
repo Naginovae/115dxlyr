@@ -36,7 +36,7 @@ func (s *Store) AdminInspect(ctx context.Context, role int64, source string) (Ad
 	rows, err := tx.QueryContext(ctx, `SELECT i.id,i.space,i.slot,i.template,i.durability,1,g.state
 		FROM items i LEFT JOIN item_growth g ON g.item_id=i.id AND g.character_id=i.character_id
 		WHERE i.character_id=?
-		UNION ALL SELECT 0,0,slot,template,0,quantity,NULL FROM stackable_items
+		UNION ALL SELECT 0,0,slot,template,0,quantity,NULL FROM carried_stacks_cn
 		WHERE character_id=? ORDER BY 2,3`, role, role)
 	if err != nil {
 		return out, err

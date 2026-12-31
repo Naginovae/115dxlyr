@@ -52,12 +52,6 @@ func (s *Session) validatePosition(p characters.Position, origin *characters.Pos
 	minimum := a.MinimumLevel
 	if s.Role.Mode == characters.CharacterModeOdyssey && a.OdysseyEnterLevel != 0 {
 		minimum = a.OdysseyEnterLevel
-		// A journal gate can declare a level range for accelerated
-		// characters alongside a separate threshold for Odyssey characters.
-		// Ignore only that other mode's range, retaining every quest check.
-		a.Pending = slices.DeleteFunc(slices.Clone(a.Pending), func(rule string) bool {
-			return rule == "unsupported permission [level acc enter force level]"
-		})
 	}
 	if uint32(s.Role.Level) < minimum {
 		return fmt.Errorf("destination level requires %d", minimum)
@@ -157,6 +151,26 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 			adjacent = true
 		}
 		next.Town, next.Area, next.X, next.Y = r.Town, r.Area, r.X, r.Y
+		// The stadium's world-map marker lies just beyond its eastern
+		// walkable edge. Correct only this teleport from Seria, before
+		// applying the same level, quest and bounds checks as any move.
+		if src.SeriaReturnWarp && r.IsTeleportSelection() && next.Town == 63 && next.Area == 0 {
+			dst := s.Catalog.Areas[catalog.AreaKey(next.Town, next.Area)]
+			if dst.MapPath == "map/town/stadium/stadium_quest.map" {
+				best := int64(65)
+				for _, w := range dst.Walkable {
+					edge := int64(w[0]) + int64(w[2])
+					d := int64(r.X) - edge
+					if Contains(w, r.X, r.Y) {
+						next.X = r.X
+						break
+					}
+					if edge >= 0 && d > 0 && d < best && Contains(w, uint16(edge), r.Y) {
+						next.X, best = uint16(edge), d
+					}
+				}
+			}
+		}
 		if src.SeriaReturnWarp && s.Position.Return != nil && s.Position.Return.Town == r.Town && s.Position.Return.Area == r.Area {
 			// 走门离开赛丽亚房间:同 CMD1418,落点取目的区域的固定出口(见 seriaExitLanding),
 			// 不用客户端请求里或持久化的任意坐标。

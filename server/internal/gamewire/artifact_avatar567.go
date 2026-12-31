@@ -22,6 +22,21 @@ func WithArtifactAvatar567(body []byte, form, kind byte) ([]byte, error) {
 	}
 	out := append([]byte(nil), body...)
 	out[5+133], out[5+134] = form, kind
+	// The town summon uses the eight visible models directly. Only project
+	// completed sets here; mode 1 and the bag keep the actual clone items.
+	if form != 0 {
+		countPos := 195 + int(binary.LittleEndian.Uint32(body[185:189]))
+		if countPos >= len(out) || countPos+1+int(out[countPos])*actorBasic565EquipmentRowSize > len(out) {
+			return nil, fmt.Errorf("artifact avatar: invalid appearance rows")
+		}
+		for i := 0; i < int(out[countPos]); i++ {
+			row := out[countPos+1+i*actorBasic565EquipmentRowSize:]
+			if row[0] < 8 && binary.LittleEndian.Uint32(row[22:26]) != 0 {
+				copy(row[1:5], row[22:26])
+				clear(row[22:26])
+			}
+		}
+	}
 	return out, nil
 }
 

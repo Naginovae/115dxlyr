@@ -162,6 +162,11 @@ func syncItemSpacePackets(space byte, items []characters.Item, gold uint32, cn56
 	if space == 3 || all {
 		packets = append(packets, entryPacket{"space3-id14", 0, 14, gamewire.SpaceItemUpdate(3, spaceRowsFor(items, 3))})
 	}
+	if cn56 && (space == 1 || space == 3 || all) {
+		if body := gamewire.AvatarSourcePositions(items, false); body != nil {
+			packets = append(packets, entryPacket{"avatar_source_positions", 0, 1437, body})
+		}
+	}
 	return packets
 }
 

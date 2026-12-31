@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 
+	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
 )
@@ -63,9 +64,36 @@ func (v *equipmentMoveView) prepare(from, to uint16, role characters.Role, entry
 	}
 }
 
+// Shop and GM indexes can omit the category. Prefer the actual equipment
+// script; a localized name containing "clone" is not a classification.
+func avatarRuleFor(gear *catalog.PVFEquipmentLookup) characters.AvatarRule {
+	return func(id uint32) (uint16, bool, bool) {
+		if id == 0 || itemByTemplate == nil {
+			return 0, false, false
+		}
+		item, ok := gear.Item(id)
+		if !ok {
+			item, ok = itemByTemplate(id)
+		}
+		part, avatar := avatarPartKinds[item.Kind]
+		if !ok || !avatar || item.Stackable {
+			return 0, false, false
+		}
+		category := false
+		for _, t := range item.Source.Cells {
+			if t.Type == 3 {
+				category = t.Text == "[item category]"
+			} else if category && t.Text == "clear avatar" {
+				return uint16(part), true, true
+			}
+		}
+		return uint16(part), false, true
+	}
+}
+
 // Use the full instance records for both endpoints, including a renewed
 // period. A refusal must not leave the saved avatar set ahead of the client.
-func moveAvatarWithPreview(store *characters.Store, role characters.Role, move characters.BagMove, entry []byte, trees [2][]gamewire.Skill) (equipmentMoveView, error) {
+func moveAvatarWithPreview(store *characters.Store, role characters.Role, move characters.BagMove, entry []byte, trees [2][]gamewire.Skill, gear *catalog.PVFEquipmentLookup) (equipmentMoveView, error) {
 	var view equipmentMoveView
 	ctx := context.Background()
 	var xp uint64
@@ -77,6 +105,7 @@ func moveAvatarWithPreview(store *characters.Store, role characters.Role, move c
 		}
 	}
 	prepare := view.prepare(move.FromSlot, move.ToSlot, role, entry, trees, xp)
+	rule := avatarRuleFor(gear)
 	validate := func(result characters.EquipmentSwapResult, items []characters.Item) error {
 		check := func(it characters.Item) error {
 			part, ok := avatarPartIndex(it.Template)
@@ -108,10 +137,21 @@ func moveAvatarWithPreview(store *characters.Store, role characters.Role, move c
 		slot := func(space byte, r gamewire.ItemRecord, occupied bool) entryPacket {
 			return entryPacket{"avatar_slot_updated", 0, 14, gamewire.SpaceItemUpdate(space, []gamewire.SpaceRow{{Record: r, TableTypeAtMostEleven: occupied}})}
 		}
-		view.frames = append([]entryPacket{slot(move.ToSpace, view.destination, true), slot(move.FromSpace, view.source, result.DestinationHad)}, view.frames...)
+		prefix := []entryPacket{slot(move.ToSpace, view.destination, true), slot(move.FromSpace, view.source, result.DestinationHad)}
+		if gamewire.IsEntry565ActorDetail(entry) {
+			prior := move.ToID
+			if move.FromSpace == 3 {
+				prior = move.FromID
+			}
+			_, wasClone, _ := rule(prior)
+			if b := gamewire.AvatarSourcePositions(items, wasClone || move.ClearAppearance); b != nil {
+				prefix = append(prefix, entryPacket{"avatar_source_positions", 0, 1437, b})
+			}
+		}
+		view.frames = append(prefix, view.frames...)
 		return nil
 	}
-	_, err := store.SwapEquipmentSlots(ctx, role.ID, move.FromSpace, move.FromSlot, move.ToSpace, move.ToSlot, move.FromID, move.ToID, validate)
+	err := store.MoveAvatar(ctx, role.ID, move, rule, validate)
 	if err != nil {
 		return equipmentMoveView{}, err
 	}

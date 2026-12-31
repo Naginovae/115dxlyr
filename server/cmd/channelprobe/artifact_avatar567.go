@@ -16,6 +16,7 @@ import (
 type artifactOutfit567 struct {
 	role      int64
 	instances [8]int64
+	looks     [8]int64
 	kind      byte
 }
 
@@ -34,6 +35,10 @@ func equippedArtifact567(gear *catalog.PVFEquipmentLookup, role characters.Role,
 		}
 		o.instances[it.Slot] = it.ID
 		ids[it.Slot] = it.Template
+		if look := it.AvatarLook; look.ID != 0 {
+			o.looks[it.Slot] = look.ID
+			ids[it.Slot] = look.Template
+		}
 	}
 	kind, ok := gear.ArtifactAvatar567(role.Profession, role.Level, ids)
 	if !ok {
