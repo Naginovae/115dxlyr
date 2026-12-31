@@ -15,13 +15,14 @@ type SkillChange struct {
 	Amount   byte
 }
 type SkillPurchase struct {
-	Reset       bool // only set by the separate C483 decoder
-	Tree        byte
-	Changes     []SkillChange
-	FinalMode   byte
-	Mode        byte
-	Enhancement []byte
-	Evolution   []byte
+	requireUnusedPage bool // local preset only, never set by packet decoding
+	Reset             bool // only set by the separate C483 decoder
+	Tree              byte
+	Changes           []SkillChange
+	FinalMode         byte
+	Mode              byte
+	Enhancement       []byte
+	Evolution         []byte
 }
 type LearnedSkill struct {
 	ID    uint16
@@ -207,6 +208,40 @@ func (s *Store) ApplySkillPage(ctx context.Context, role int64, request SkillPur
 		return out, remaining, e
 	}
 	tree := request.Tree
+	if request.requireUnusedPage {
+		if !s.skillEnhancement567 || profession != 3 || growth != 2 || level != 115 || awakening != 3 || tree != 0 {
+			return out, remaining, fmt.Errorf("summoner preset requires an awakened level-115 summoner")
+		}
+		for _, page := range saved {
+			for _, sk := range page {
+				if sk.Spent != 0 {
+					return out, remaining, ErrPresetInUse
+				}
+			}
+		}
+		pending := make([]SkillChange, 0, len(request.Changes))
+		for _, change := range request.Changes {
+			already := levels[tree][change.ID]
+			free := base[tree][change.ID]
+			// A zero-SP rank already at the desired level needs no change.
+			if int(already) == int(free)+int(change.Amount) && !change.Decrease {
+				continue
+			}
+			if already != free {
+				return out, remaining, ErrPresetInUse
+			}
+			pending = append(pending, change)
+		}
+		request.Changes = pending
+		pages, err := readSkillOptions(ctx, tx, role, g.Source.Checksum)
+		if err != nil {
+			return out, remaining, err
+		}
+		empty := emptySkillOptions()
+		if !bytes.Equal(pages[tree].Enhancement, empty.Enhancement) || !bytes.Equal(pages[tree].Evolution, empty.Evolution) {
+			return out, remaining, ErrPresetInUse
+		}
+	}
 	if request.Reset {
 		if e = resetSkillPage(ctx, tx, role, tree, g.Source.Checksum, saved[tree]); e != nil {
 			return out, remaining, e

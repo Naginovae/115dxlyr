@@ -227,6 +227,13 @@ func (p Profession) AwakeningSkills(growth, stage, level byte) ([]Skill, error) 
 			}
 		}
 	}
+	if id := p.decemberAwakening567(growth, stage, level); id != 0 && grants[id].Level == 0 {
+		required, err := awakeningScalar(p.SkillDefinitions[id].Cells, "[required level]", 1)
+		if err != nil {
+			return nil, err
+		}
+		grants[id] = Skill{ID: id, Level: 1, Condition: required}
+	}
 	for key, def := range p.SkillDefinitions {
 		// Initial fixed skills (e.g. basic attack) belong to the ordinary
 		// preset and must not be introduced by awakening.

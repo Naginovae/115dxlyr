@@ -63,7 +63,12 @@ func (p Profession) AwakenedSkillLearningCost(id uint16, from, to, floor, charac
 	if skillDefinitionKind(d) == "" {
 		return 0, fmt.Errorf("unresolved skill type")
 	}
-	if len(section(d.Cells, "[custom over icon]")) != 0 {
+	// The new priest and archer trees also use overlay icons on ordinary
+	// attacks. Keep excluding actual combo/system controls.
+	overlayCast := p.skillRules567 && (p.ID == 14 || p.ID == 16) &&
+		skillDefinitionKind(d) == "[active]" && len(section(d.Cells, "[command]")) > 0 &&
+		section(d.Cells, "[combo set]") == nil && len(section(d.Cells, "[purchase cost]")) != 0
+	if len(section(d.Cells, "[custom over icon]")) != 0 && !overlayCast {
 		return 0, fmt.Errorf("system controls cannot be purchased")
 	}
 	for _, t := range d.Cells {

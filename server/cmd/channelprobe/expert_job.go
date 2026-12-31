@@ -10,6 +10,10 @@ import (
 )
 
 func loadRoleSkillTrees(store *characters.Store, r characters.Role, c catalog.Starter, g catalog.Gameplay, h catalog.Hotbar, baseline ...[]byte) ([2][]gamewire.Skill, []byte, error) {
+	return loadRoleSkillSnapshot(store, r, c, g, h, nil, baseline...)
+}
+
+func loadRoleSkillSnapshot(store *characters.Store, r characters.Role, c catalog.Starter, g catalog.Gameplay, h catalog.Hotbar, remaining *[2]uint16, baseline ...[]byte) ([2][]gamewire.Skill, []byte, error) {
 	var trees [2][]gamewire.Skill
 	ctx := context.Background()
 	state, e := store.EnsureInitial(ctx, r, c)
@@ -53,6 +57,9 @@ func loadRoleSkillTrees(store *characters.Store, r characters.Role, c catalog.St
 		}
 	}
 	state.RemainingSP = [2]uint16{total, total}
+	if remaining != nil {
+		*remaining = state.RemainingSP
+	}
 	trees, e = skillTreesForRole(r, p, state, h, layout)
 	if e != nil {
 		return trees, nil, e

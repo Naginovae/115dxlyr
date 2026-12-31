@@ -292,7 +292,18 @@ func (s *activitySession) acquired(d *tutorial.Session, p []byte, resolve func(u
 }
 
 func activityChat(p []byte, actor uint16) string {
-	if len(p) < 16 || len(p)%16 != 0 || p[0] != 0 && p[0] != 3 {
+	if len(p) == 0 || p[0] != 0 && p[0] != 3 {
+		return ""
+	}
+	return chatTextCN(p, actor)
+}
+
+func summonerPresetChat(p []byte, actor uint16) bool {
+	return len(p) > 0 && (p[0] == 0 || p[0] == 2) && chatTextCN(p, actor) == "召唤师自动加点"
+}
+
+func chatTextCN(p []byte, actor uint16) string {
+	if len(p) < 16 || len(p)%16 != 0 {
 		return ""
 	}
 	sender := binary.LittleEndian.Uint16(p[1:])

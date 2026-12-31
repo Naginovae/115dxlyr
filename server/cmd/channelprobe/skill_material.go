@@ -21,6 +21,13 @@ type skillMaterialUse struct {
 	err         error
 }
 
+// Keep debit and pass progress on the same rule: practice casts and free
+// event casts never spend cubes and therefore never count as cube spending.
+func freeSkillMaterials(scene *tutorial.Session) bool {
+	return scene != nil && (scene.Dungeon.TrainingRoom ||
+		scene.Dungeon.ID == catalog.DestinyDungeonID || scene.Dungeon.ID == catalog.Destiny3DungeonID)
+}
+
 func (u *skillMaterialUse) apply(scene *tutorial.Session, role int64, seq uint16, r characters.DiscardRequest) ([]byte, bool, error) {
 	if u.role == role && u.reply != nil && seq == u.sequence {
 		if bytes.Equal(r.Body, u.body) {
@@ -37,8 +44,7 @@ func (u *skillMaterialUse) apply(scene *tutorial.Session, role int64, seq uint16
 		err = entryDenied("技能材料或背包位置无效。")
 	case scene == nil || !scene.Active || !scene.Loaded || scene.PlayerDead() || scene.Completed || scene.RaidRoomCleared || scene.ResultPackets != nil || scene.Role != role || int64(scene.Actor) != role || scene.Store == nil || !scene.Normal || scene.Odyssey:
 		err = entryDenied("当前无法消耗技能材料。")
-	case scene.Dungeon.ID == catalog.DestinyDungeonID || scene.Dungeon.ID == catalog.Destiny3DungeonID:
-		// Event 4171 has [free skill consume item] and no ordinary item debit.
+	case freeSkillMaterials(scene):
 	default:
 		_, err = scene.Store.ConsumeStackableCount(context.Background(), role, r.Slot, r.Template, r.Count)
 		if errors.Is(err, sql.ErrNoRows) || errors.Is(err, characters.ErrInsufficientStack) {

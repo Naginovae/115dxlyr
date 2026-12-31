@@ -12,6 +12,9 @@ type hotkeySenderCN func(byte, uint16, []byte) error
 
 func sendHotkeysCN(send hotkeySenderCN, group byte, pair characters.HotkeysCN) error {
 	for _, scope := range []byte{1, 0} {
+		if scope == 1 && characters.IsSkillLockGroupCN(group) {
+			continue
+		}
 		rows := pair.Account
 		if scope == 0 {
 			rows = pair.Character
@@ -28,7 +31,9 @@ func sendHotkeysCN(send hotkeySenderCN, group byte, pair characters.HotkeysCN) e
 }
 
 func restoreHotkeysCN(ctx context.Context, store *characters.Store, role int64, send hotkeySenderCN) error {
-	for _, group := range []byte{3, 4, 7} {
+	// Restore both lock groups even when empty, so reselecting a different
+	// character clears any locks left in the client by the previous role.
+	for _, group := range []byte{3, 4, 7, 19, 20} {
 		state, err := store.LoadHotkeysCN(ctx, role, group)
 		if err != nil {
 			return fmt.Errorf("load keyboard group %d: %w", group, err)

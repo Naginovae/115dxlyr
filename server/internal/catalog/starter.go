@@ -22,6 +22,7 @@ type Skill struct {
 	Condition int32  `json:"condition"`
 }
 type Profession struct {
+	skillRules567    bool                 // runtime overlay only, never persisted with the source
 	ID               byte                 `json:"id"`
 	Job              string               `json:"job"`
 	Source           Script               `json:"source"`

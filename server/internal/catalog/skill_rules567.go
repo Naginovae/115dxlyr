@@ -35,37 +35,33 @@ var skillRules567 = map[string]map[string][]int32{
 	"atpriest/cutindash":     {"[growtype maximum level]": {60, 60, 60, 0, 60, 0}},
 }
 
-// The 56.5 Mage index predates 56.7 skill/mageskill.lst entry 424. Project
-// its learning fields only. The client handles the passive's combat effects.
-func chaserQuantize567() Script {
-	return Script{Path: "skill/mage/chaserquantize.skl", Cells: []pvf.Token{
-		{Type: 3, Text: "[type]"}, {Type: 6, Text: "[passive]"},
-		{Type: 3, Text: "[purchase cost]"}, {Value: 0},
-		{Type: 3, Text: "[required level]"}, {Value: 20},
-		{Type: 3, Text: "[required level range]"}, {Value: 3},
-		{Type: 3, Text: "[skill class]"}, {Value: 2},
-		{Type: 3, Text: "[maximum level]"}, {Value: 1},
-		{Type: 3, Text: "[growtype maximum level]"}, {}, {}, {}, {Value: 1}, {}, {},
-		{Type: 3, Text: "[skill fitness growtype]"}, {Value: 3},
-	}}
-}
-
 // WithSkillRules567 never rewrites the shared catalog or its save identity.
 func (c Starter) WithSkillRules567() (Starter, error) {
 	c.Professions = slices.Clone(c.Professions)
 	for i := range c.Professions {
 		p := &c.Professions[i]
 		p.SkillDefinitions = maps.Clone(p.SkillDefinitions)
-		if p.ID == 3 && p.Job == "[mage]" {
-			if p.SkillDefinitions == nil {
-				p.SkillDefinitions = make(map[uint16]Script)
-			}
-			if _, exists := p.SkillDefinitions[424]; !exists {
-				p.SkillDefinitions[424] = chaserQuantize567()
-			}
+		if err := p.addDecemberSkills567(); err != nil {
+			return Starter{}, err
 		}
 		for id, d := range p.SkillDefinitions {
 			path := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(d.Path), "skill/"), ".skl")
+			// These five casts have a command and cooldown, but only
+			// tooltip [type] rows. They appear in the client's SP presets.
+			switch path {
+			case "priest/mortalgospel", "priest/direstream", "priest/doomcrush",
+				"atmage/spiralpress", "atmage/violentstorm":
+				if skillDefinitionKind(d) == "" && len(section(d.Cells, "[command]")) != 0 {
+					d.Cells = append(slices.Clone(d.Cells), pvf.Token{Type: 3, Text: "[type]"}, pvf.Token{Type: 6, Text: "[active]"})
+					p.SkillDefinitions[id] = d
+				}
+			case "atgunner/nitromotor":
+				// Multi-rank passive using the CN default level step.
+				if section(d.Cells, "[required level range]") == nil {
+					d.Cells = append(slices.Clone(d.Cells), pvf.Token{Type: 3, Text: "[required level range]"}, pvf.Token{Value: 1})
+					p.SkillDefinitions[id] = d
+				}
+			}
 			rules := skillRules567[path]
 			if rules == nil {
 				continue

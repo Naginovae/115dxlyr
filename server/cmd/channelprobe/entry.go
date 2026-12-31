@@ -142,6 +142,29 @@ func deliverAvatarInventory(store *characters.Store, role int64, send func(kind 
 	return send(0, 13, gamewire.AvatarInventoryList(0, rows))
 }
 
+// The CN client is ready for its avatar bag at the same time as the main
+// inventory. Reuse the full list sent after opening an avatar box. This must
+// not depend on the legacy probe flags, its row limit, or the number of
+// equipped pieces. Even an empty bag replaces the previous character's list.
+func avatarInventorySnapshotCN(items []characters.Item) entryPacket {
+	return entryPacket{"space1-id13", 0, 13, gamewire.AvatarInventoryList(0, spaceRowsFor(items, 1))}
+}
+
+func syncItemSpacePackets(space byte, items []characters.Item, gold uint32, cn56 bool) []entryPacket {
+	all := space == characters.SyncItemSpaceAll
+	var packets []entryPacket
+	if space == 0 || all {
+		packets = append(packets, entryPacket{"space0-id13", 0, 13, gamewire.MainInventorySnapshot(items, gold)})
+	}
+	if cn56 && (space == 1 || all) {
+		packets = append(packets, avatarInventorySnapshotCN(items))
+	}
+	if space == 3 || all {
+		packets = append(packets, entryPacket{"space3-id14", 0, 14, gamewire.SpaceItemUpdate(3, spaceRowsFor(items, 3))})
+	}
+	return packets
+}
+
 // vaultContents 是进游戏时要下发的个人金库状态:容量来自存档(或本地初始策略),
 // 存货来自 characters.Store.Vault。容量必须真实下发 —— 客户端 0x146d87c50 用它
 // 换算库存等级,等级 0 会让名字表索引越界(见 gamewire.PersonalVault 的取证)。

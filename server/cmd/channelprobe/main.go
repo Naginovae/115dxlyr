@@ -521,6 +521,14 @@ func main() {
 	if e != nil {
 		panic(e)
 	}
+	var trainingRooms map[uint32]catalog.Dungeon
+	if cn56 && pvfArchive != nil {
+		var trainingErr error
+		trainingRooms, trainingErr = catalog.ImportTrainingRooms(pvfArchive)
+		if trainingErr != nil {
+			fmt.Fprintln(os.Stderr, "training rooms unavailable:", trainingErr)
+		}
+	}
 	var orderDungeons catalog.Dungeons
 	var orderLoot *catalog.OrderLoot
 	var michaelaHome catalog.Dungeon
@@ -902,6 +910,7 @@ func main() {
 		event(map[string]any{
 			"kind": "script_cache_loaded", "source": starter.Source.Checksum, "scripts": pvfArchive.FileCount(), "primeval_road": road != nil, "destiny3_town": destiny3Enabled,
 			"destiny3_missions":       activities != nil && activities.trialMissions567,
+			"training_rooms":          len(trainingRooms),
 			"michaela_judgment_lobby": judgment != nil,
 			"michaela_judgment_solo":  judgment != nil,
 			"permanent_items":         permanentItems, "destiny_dungeon": destinyDungeon.ID, "title_enchant": titleEnchants != nil, "ordinary_enchant": ordinaryEnchants != nil,
@@ -1098,6 +1107,7 @@ func main() {
 				var lastExit recentDungeonExit
 				var preludeExit ascensionExit567
 				var preludeGate *quest.Session
+				var training trainingGate
 				var preludeReturned *quest.Session
 				var preludeReturnedUntil time.Time
 				var deferredBirth []entryPacket
@@ -1120,6 +1130,7 @@ func main() {
 				actorDetailRefreshed := false
 				// Inventory delivery belongs to this connection/selection, not all players.
 				var avatarRowsAt time.Time
+				var avatarBagPending bool
 				dungeonWornRefreshPending := false
 				var townSession *world.Session
 				var questSession *quest.Session
@@ -1892,6 +1903,16 @@ func main() {
 					if send(0, 13, snapshot) != nil {
 						return false
 					}
+					// The town-ready callbacks and the entry timer can both fire.
+					// Restore space 1 once per selection, not on every dungeon map.
+					if avatarBagPending {
+						bag := avatarInventorySnapshotCN(items)
+						if send(bag.Kind, bag.ID, bag.Body) != nil {
+							return false
+						}
+						avatarBagPending = false
+						event(map[string]any{"kind": "avatar_inventory_restored", "role": selected.ID, "reason": reason, "rows": binary.LittleEndian.Uint16(bag.Body[3:5]), "plain_bytes": len(bag.Body)})
+					}
 					if cn56 {
 						growth, err := gamewire.CreatureGrowth(items)
 						if err != nil || len(growth) > 0 && send(0, 102, growth) != nil {
@@ -2561,6 +2582,7 @@ func main() {
 						event(map[string]any{"kind": "cerashop_notice_probe_sent", "index": index, "bytes": len(body)})
 					}
 					selected = &r
+					avatarBagPending = cn56
 					// 装扮栏(空间 1)存货的投递放在进游戏之后(见 entry.go 里 avatarEntryDelivery 的注释):
 					// 用主循环的定时器触发,不依赖 CMD63(它不是周期心跳)。
 					avatarRowsAt = time.Time{}
@@ -2751,6 +2773,7 @@ func main() {
 					currentSkillTrees = [2][]gamewire.Skill{}
 					tutorialSession = nil
 					townSession = nil
+					training = trainingGate{}
 					questSession = nil
 					deferredBirth = nil
 					normalGate = false
@@ -2760,6 +2783,7 @@ func main() {
 					nextDungeonAt = time.Time{}
 					wornFallbackAt = time.Time{}
 					avatarRowsAt = time.Time{}
+					avatarBagPending = false
 					actorDetailEntryBody = nil
 					actorDetailRefreshed = false
 					entryCombatRefreshPending = false
@@ -2852,7 +2876,7 @@ func main() {
 						selected.Level = gameplay.Level(total)
 						questSession.Role.Level = selected.Level
 						townSession.Role.Level = selected.Level
-						if selected.Awakening != 0 && previousLevel != selected.Level {
+						if selected.Awakening != 0 && previousLevel != selected.Level || login567 && catalog.CrossedDecemberGrant567(selected.Profession, selected.Growth, previousLevel, selected.Level) {
 							var info []byte
 							currentSkillTrees, info, err = loadRoleSkillTrees(store, *selected, starter, gameplay, hotbar)
 							if err != nil {
@@ -3343,6 +3367,40 @@ func main() {
 							}
 							continue
 						}
+					}
+					if login567 && selected != nil && frame.Kind == 1 && frame.ID == 17 && summonerPresetChat(plain, uint16(selected.ID)) {
+						if send(1, 17, []byte{1}) != nil {
+							return
+						}
+						msg := "请在普通城镇使用115级三觉召唤师。"
+						if medicineTown() && selected.Profession == 3 && selected.Growth == 2 && selected.Awakening == 3 && selected.Level == 115 {
+							req := store.SummonerPreset567(context.Background(), selected.ID)
+							next, packets, err := applySkillRequest(29, 0, req, store, *selected, starter, gameplay, hotbar, currentSkillTrees, actorDetailEntryBody)
+							if err != nil {
+								event(map[string]any{"kind": "summoner_preset_rejected", "role": selected.ID, "error": err.Error()})
+								msg = "召唤师加点未保存，请检查技能页和契约状态。"
+								if err == characters.ErrPresetInUse {
+									msg = "两页共用技能点，已有加点或第一页定制，已保留原方案。"
+								}
+							} else {
+								currentSkillTrees = next
+								// No client purchase is waiting for a C29 acknowledgement.
+								for _, packet := range packets {
+									if packet.Kind == 0 && send(packet.Kind, packet.ID, packet.Body) != nil {
+										return
+									}
+								}
+								if !sendCombos(*selected, currentSkillTrees) {
+									return
+								}
+								event(map[string]any{"kind": "summoner_preset_saved", "role": selected.ID})
+								msg = "已按新版召唤师方案分配第一页技能、进化和突破。"
+							}
+						}
+						if notice, e := gamewire.SystemNotice(uint16(selected.ID), msg); e == nil && send(0, 12, notice) != nil {
+							return
+						}
+						continue
 					}
 					if activities != nil && selected != nil && frame.Kind == 1 && (frame.ID == 17 || frame.ID == 680 || frame.ID == 681) {
 						if frame.ID == 17 && historyChoices != nil {
@@ -4266,6 +4324,10 @@ func main() {
 						continue
 					}
 					if selected != nil && questSession != nil && frame.ID >= 31 && frame.ID <= 34 {
+						if frame.ID == 33 && tutorialSession != nil && tutorialSession.Active && tutorialSession.Dungeon.TrainingRoom {
+							// Practice-room map changes are never quest progress.
+							continue
+						}
 						skipGate = storySkipGate{}
 						if frame.ID == 31 && questSession.Role.ID == selected.ID {
 							questSession.Role.Fame = selected.Fame
@@ -4315,7 +4377,8 @@ func main() {
 							expertChanged = expertChanged || p.Name == "expert_profession_changed"
 							slotChanged = slotChanged || p.Name == "equipment_slot_unlocked"
 						}
-						if expertChanged || (questSession.Role.Awakening != 0 && previousLevel != questSession.Role.Level) {
+						if expertChanged || (questSession.Role.Awakening != 0 && previousLevel != questSession.Role.Level) ||
+							login567 && catalog.CrossedDecemberGrant567(questSession.Role.Profession, questSession.Role.Growth, previousLevel, questSession.Role.Level) {
 							var info []byte
 							currentSkillTrees, info, err = loadRoleSkillTrees(store, questSession.Role, starter, gameplay, hotbar)
 							if err != nil {
@@ -4370,8 +4433,8 @@ func main() {
 					}
 					if selected != nil && townSession != nil && frame.ID == 132 && (normalGate || selectorReturnPending) && (tutorialSession == nil || !tutorialSession.Active) {
 						packets, err := townSession.ReturnFromSelector(plain)
-						if err != nil && login567 && selected.Mode == characters.CharacterModeOdyssey && len(plain) == 0 && !townSession.Transient && townSession.Role.ID == selected.ID && nextDungeon == nil {
-							// The Odyssey menu is available away from the ordinary entrance.
+						if err != nil && (login567 && selected.Mode == characters.CharacterModeOdyssey || training.owns(townSession)) && len(plain) == 0 && !townSession.Transient && townSession.Role.ID == selected.ID && nextDungeon == nil {
+							// Odyssey and training are available away from an ordinary entrance.
 							// Use only the server's own existing position on cancel.
 							packets, err = townSession.Placement(), nil
 						}
@@ -4384,6 +4447,7 @@ func main() {
 								return
 							}
 						}
+						training = trainingGate{}
 						normalGate = false
 						selectorReturnPending = true
 						event(map[string]any{"kind": "selector_return_sent", "role": selected.ID, "position": townSession.Position})
@@ -4414,6 +4478,53 @@ func main() {
 							return
 						}
 						continue
+					}
+					if frame.Kind == 1 && (frame.ID == 15 || frame.ID == 16) && len(plain) >= 4 {
+						id := binary.LittleEndian.Uint32(plain)
+						d, isTraining := trainingRooms[id]
+						pending := training.owns(townSession)
+						if isTraining || pending && frame.ID == 16 {
+							ready := selected != nil && townSession != nil && townSession.Role.ID == selected.ID &&
+								!townSession.Transient && (!normalGate || pending) && !selectorReturnPending && !landingPending &&
+								nextDungeon == nil && raid.roster.Key == 0 && len(deferredBirth) == 0 &&
+								(tutorialSession == nil || !tutorialSession.Active)
+							var packets []tutorial.Packet
+							var gateErr error
+							switch {
+							case !ready:
+								gateErr = fmt.Errorf("character unavailable for training")
+							case frame.ID == 15:
+								packets, gateErr = training.open(townSession, d, plain)
+								if gateErr == nil {
+									normalGate = true
+									lastExit = recentDungeonExit{}
+								}
+							default:
+								var scene *tutorial.Session
+								scene, packets, gateErr = training.enter(townSession, plain)
+								if gateErr == nil {
+									scene.Gameplay, scene.RandomOptions = &gameplay, &randomOptions
+									scene.Run = fmt.Sprintf("%s-training-%d", base, time.Now().UnixNano())
+									tutorialSession, normalGate = scene, false
+									event(map[string]any{"kind": "training_room_started", "role": scene.Role, "dungeon": id, "map": scene.Room.ID})
+								}
+							}
+							if gateErr != nil {
+								event(map[string]any{"kind": "training_room_rejected", "command": frame.ID, "dungeon": id, "error": gateErr.Error()})
+								if send(1, frame.ID, []byte{0, 4, 0}) != nil {
+									return
+								}
+							}
+							for _, p := range packets {
+								if send(p.Kind, p.ID, p.Body) != nil {
+									return
+								}
+							}
+							continue
+						}
+						if pending && frame.ID == 15 {
+							training, normalGate = trainingGate{}, false
+						}
 					}
 					// The quest's [move to dungeon] trigger sends its own C15/C16.
 					// Accept the exact solo request, then load the map only once.
@@ -6459,12 +6570,8 @@ func main() {
 						// 也就是每次客户端本地动了物品、或刚打开需要显示背包的界面,
 						// 它就问一次;发送器自带 1000 毫秒限流。
 						//
-						// 客户端对 862 **没有**接收处理器,要的是既有通知通道上的列表,
-						// 所以这里不回同号包,按 entry 序列已经验证过的那两条推:
-						// 空间 0 → NOTI13 主背包权威快照;空间 3 → NOTI14 已穿戴列表。
-						// 空间 1(装扮)刻意不发:它的行要按物品表类型多带一个 u32,历史上
-						// 发错形状会让客户端当场 0xC0000409(见 entry.go 里
-						// avatarEntryDelivery 的注释),而此刻是不是"容器已就绪"没法判定。
+						// Use authoritative lists rather than a CMD862 acknowledgement,
+						// which would cause the client to retry its last move.
 						space, sErr := characters.DecodeSyncItemSpace(plain)
 						if sErr != nil {
 							event(map[string]any{"kind": "item_space_sync_rejected", "error": sErr.Error(), "request_hex": fmt.Sprintf("%x", plain)})
@@ -6476,20 +6583,13 @@ func main() {
 							continue
 						}
 						gold, _ := store.Gold(context.Background(), selected.ID)
-						sent := make([]string, 0, 2)
-						if space.Space == 0 || space.Space == characters.SyncItemSpaceAll {
-							if send(0, 13, gamewire.MainInventorySnapshot(snapshot, gold)) != nil {
+						packets := syncItemSpacePackets(space.Space, snapshot, gold, cn56)
+						sent := make([]string, 0, len(packets))
+						for _, p := range packets {
+							if send(p.Kind, p.ID, p.Body) != nil {
 								return
 							}
-							sent = append(sent, "space0-id13")
-						}
-						if space.Space == 3 || space.Space == characters.SyncItemSpaceAll {
-							// 与 refreshWorn 同一条通道、同一个坑:空间 3 的行要逐行判定
-							// 行尾(已装备的时装是 224 字节),见 spaceRowsFor。
-							if send(0, 14, gamewire.SpaceItemUpdate(3, spaceRowsFor(snapshot, 3))) != nil {
-								return
-							}
-							sent = append(sent, "space3-id14")
+							sent = append(sent, p.Name)
 						}
 						event(map[string]any{"kind": "item_space_sync_sent", "role": selected.ID, "space": space.Space, "packets": sent})
 						continue
@@ -6930,7 +7030,7 @@ func main() {
 						if err == nil && request.Reason == 2 {
 							seq := binary.LittleEndian.Uint16(frame.Raw[11:13])
 							reply, replay, useErr := skillMaterials.apply(tutorialSession, selected.ID, seq, request)
-							if useErr == nil && !replay && tutorialSession != nil && tutorialSession.Dungeon.ID != catalog.DestinyDungeonID && tutorialSession.Dungeon.ID != catalog.Destiny3DungeonID {
+							if useErr == nil && !replay && tutorialSession != nil && !freeSkillMaterials(tutorialSession) {
 								activity.passGain567(fmt.Sprintf("cube:%s:%d", base, seq), map[string]uint32{"UseSkill_Cube": 1})
 							}
 							if send(1, 18, reply) != nil {

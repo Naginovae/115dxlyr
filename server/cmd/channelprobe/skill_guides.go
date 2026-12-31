@@ -31,7 +31,8 @@ func skillGuideSnapshotCN(store *characters.Store, role int64, options [2]charac
 			for i := 0; i < len(list.data); i += list.width {
 				id := binary.LittleEndian.Uint16(list.data[i:])
 				choice := binary.LittleEndian.Uint32(list.data[i+2:])
-				if id == 0 || seen[id] || (choice != 1 && choice != 2) {
+				third := store.SkillEnhancement567Enabled() && list.width == 7 && choice == 3 && list.data[i+6] == 0
+				if id == 0 || seen[id] || (choice != 1 && choice != 2 && !third) {
 					complete = false
 					break
 				}

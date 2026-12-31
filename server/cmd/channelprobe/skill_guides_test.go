@@ -46,6 +46,10 @@ func TestCNSkillGuideCompletedBuild(t *testing.T) {
 	page.Points = 0
 	page.Enhancement[2] = 3
 	check(page, make([]byte, 16))
+	store.EnableSkillEnhancement567()
+	check(page, parse("050900050f00051b0005660005f80005"))
+	page.Enhancement[6] = 2
+	check(page, make([]byte, 16))
 }
 
 func TestCNSkillGuideSelectionAndPreset(t *testing.T) {

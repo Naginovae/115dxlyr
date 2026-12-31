@@ -111,6 +111,16 @@ func New(c catalog.Starter, d catalog.Dungeons, job byte, actor uint16) (*Sessio
 	return nil, fmt.Errorf("source tutorial start room absent")
 }
 func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
+	if s.Dungeon.TrainingRoom {
+		switch id {
+		case 39, 46, 69, 70, 71, 72:
+			// Training dummies are client-managed. Never turn a dummy kill
+			// into a battle reward, quest objective or clear result.
+			return nil, nil
+		case 43:
+			return []Packet{PickupRefusal(21)}, nil
+		}
+	}
 	if s.PlayerDead() {
 		switch id {
 		case 43:
@@ -130,7 +140,11 @@ func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
 		s.Gate = true
 		// Current CN 14575a640 consumes 45 bytes for the empty solo
 		// preparation shape (the older DFO fixture consumes 36).
-		return []Packet{{"tutorial_gate_ack", 1, 15, []byte{1}}, {"tutorial_preparation", 0, 27, make([]byte, 45)}}, nil
+		preparation := make([]byte, 45)
+		if s.Dungeon.TrainingRoom {
+			preparation[3], preparation[21], preparation[27], preparation[42] = 1, 1, 1, 1
+		}
+		return []Packet{{"tutorial_gate_ack", 1, 15, []byte{1}}, {"tutorial_preparation", 0, 27, preparation}}, nil
 	case 16:
 		if !s.Gate || s.Active || len(b) != 32 || binary.LittleEndian.Uint32(b) != s.Route.Dungeon {
 			return nil, fmt.Errorf("invalid tutorial selection")
@@ -148,6 +162,12 @@ func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
 		}
 		for i, v := range b[4:] {
 			at := i + 4
+			if at == 8 && s.Dungeon.TrainingRoom {
+				if v != 1 {
+					return nil, fmt.Errorf("missing training room flag")
+				}
+				continue
+			}
 			if s.Odyssey && at == 4 && v == s.odysseyMaze.Difficulty {
 				continue
 			}
@@ -436,6 +456,12 @@ func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
 	case 19:
 		return s.MoveEquipment(b)
 	case 45:
+		if s.Dungeon.TrainingRoom {
+			if !s.Active || !s.Loaded || len(b) != 128 || b[10] != 0 || b[1] != 0 || b[0] == s.Room.X {
+				return nil, fmt.Errorf("invalid training room warp")
+			}
+			return s.moveRoom(b[0], b[1], false)
+		}
 		if s.Odyssey && s.Active && s.Loaded && len(b) == 128 {
 			return s.odysseyMove(*(*[128]byte)(b))
 		}
@@ -483,7 +509,7 @@ func (s *Session) moveRoom(x, y byte, ack bool) ([]Packet, error) {
 		if !s.RaidExitAllowed([2]byte{s.Room.X, s.Room.Y}, [2]byte{x, y}, adjacent) {
 			return nil, fmt.Errorf("closed course exit")
 		}
-	} else if !adjacent {
+	} else if !adjacent && !s.Dungeon.TrainingRoom {
 		return nil, fmt.Errorf("non-adjacent tutorial transition")
 	}
 	for _, room := range s.Dungeon.Rooms {
@@ -573,6 +599,9 @@ func (s *Session) Start() ([]Packet, error) {
 	s.Active = true
 	s.StartedAt = time.Now()
 	info := gamewire.DungeonInfo(s.Dungeon, uint64(seed))
+	if s.Dungeon.TrainingRoom {
+		info[12], info[16] = 1, 1
+	}
 	if s.Odyssey {
 		info[4] = s.odysseyMaze.Difficulty
 	}

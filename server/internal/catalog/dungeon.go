@@ -50,6 +50,7 @@ type Dungeon struct {
 	ID             uint32
 	QuestID        uint16
 	Difficulty     byte `json:"-"` // Current run only. MazeIndex is the route in the source.
+	TrainingRoom   bool `json:"-"` // Set only by ImportTrainingRooms, never by the client practice bit.
 	MazeIndex      byte
 	MazeWeight     uint32             `json:",omitempty"`
 	EntryFatigue   uint16             `json:",omitempty"`
@@ -183,6 +184,13 @@ func projectMaze(id uint32, s Script, requireTutorial bool) (Dungeon, error) {
 			d.ExcludeGoldDrop = true
 		}
 	}
+	return projectMazeLayout(d)
+}
+
+// Training rooms have no ordinary monster basis level, but use the same
+// map grid, start and boss cells as other dungeons.
+func projectMazeLayout(d Dungeon) (Dungeon, error) {
+	s := d.Source
 	pair := func(tag string) ([2]byte, error) {
 		v := section(s.Cells, tag)
 		if len(v) != 2 || v[0].Type != 0 || v[1].Type != 0 || v[0].Value < 0 || v[0].Value > 255 || v[1].Value < 0 || v[1].Value > 255 {

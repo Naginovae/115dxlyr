@@ -13,7 +13,29 @@ import (
 	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
+
+func TestSummonerPresetChatCN(t *testing.T) {
+	raw, err := simplifiedchinese.GBK.NewEncoder().String("召唤师自动加点")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := make([]byte, 32)
+	body[1], body[7] = 5, byte(len(raw))
+	copy(body[11:], raw)
+	for _, ch := range []byte{0, 2, 3, 7} {
+		body[0] = ch
+		if summonerPresetChat(body, 5) != (ch == 0 || ch == 2) || summonerPresetChat(body, 8) ||
+			summonerPresetChat(body[:16], 5) || (activityChat(body, 5) != "") != (ch == 0 || ch == 3) {
+			t.Fatalf("wrong chat filter %d", ch)
+		}
+	}
+	body[0], body[31] = 0, 1
+	if summonerPresetChat(body, 5) {
+		t.Fatal("accepted malformed command")
+	}
+}
 
 func TestSkillPage567Replay(t *testing.T) {
 	dir := os.Getenv("DNF_TEST_567_BASE")
@@ -85,11 +107,11 @@ func TestSkillPage567Replay(t *testing.T) {
 		check(err)
 		db.EnableSkillEnhancement567()
 	}
-	create := func(name string, growth byte) characters.Role {
+	create := func(name string, job, growth byte) characters.Role {
 		t.Helper()
 		opts := make([]byte, 12)
 		opts[4], opts[6] = 255, growth
-		role, err := db.Create(ctx, name, 0, opts)
+		role, err := db.Create(ctx, name, job, opts)
 		check(err)
 		_, err = db.EnsureInitial(ctx, role, c)
 		check(err)
@@ -99,7 +121,7 @@ func TestSkillPage567Replay(t *testing.T) {
 		role.Level, role.Awakening = 115, 3
 		return role
 	}
-	r := create("Sword", 1)
+	r := create("Sword", 0, 1)
 	check(db.ReplaceSkillCommands(ctx, r.ID, map[uint16][]byte{9: {8}}))
 	trees, _, e := loadRoleSkillTrees(db, r, c, g, h)
 	check(e)
@@ -206,7 +228,7 @@ func TestSkillPage567Replay(t *testing.T) {
 	apply(483, reset, total)
 	apply(29, sword, 0)
 
-	r = create("Berserk", 3)
+	r = create("Berserk", 0, 3)
 	// The second recording had the active +5 skill learning contract.
 	rules := catalog.ShopContracts{ByItem: map[uint32]catalog.ShopContract{1: {Type: catalog.ContractSkill, Seconds: 3600}}, SkillLevels: 5}
 	check(db.OpenShopContracts(ctx, rules))
@@ -221,6 +243,53 @@ func TestSkillPage567Replay(t *testing.T) {
 	apply(29, first, total-200)
 	apply(29, custom, 35)
 	apply(29, reassign, 5)
+
+	// A missing client preview may be followed by an explicit town command.
+	// Exercise the real purchase transaction, both contract states, a second
+	// invocation, and the reconnect notifications for the first page.
+	for _, tc := range []struct {
+		name string
+		want uint16
+	}{{"Summoner", 0}, {"NoBoost", 1280}} {
+		r = create(tc.name, 3, 2)
+		if tc.want != 0 {
+			seed("DELETE FROM account_shop_contracts_cn")
+		}
+		check(db.OpenShopContracts(ctx, rules))
+		trees, _, e = loadRoleSkillTrees(db, r, c, g, h)
+		check(e)
+		req := db.SummonerPreset567(ctx, r.ID)
+		if len(req.Changes) != 34 || len(req.Enhancement) != 21 || len(req.Evolution) != 40 {
+			t.Fatal("incomplete summoner preset")
+		}
+		next, packets, err := applySkillRequest(29, 0, req, db, r, c, g, h, trees)
+		check(err)
+		if len(packets) != 3 || packets[1].ID != 19 || packets[2].ID != 37 || points() != tc.want {
+			t.Fatalf("%s refresh or SP mismatch, remaining=%d", tc.name, points())
+		}
+		seed("SELECT 1")
+		check(db.OpenShopContracts(ctx, rules))
+		again, body, err := loadRoleSkillTrees(db, r, c, g, h)
+		check(err)
+		if !reflect.DeepEqual(again, next) || !bytes.Equal(body, packets[1].Body) {
+			t.Fatal("summoner build lost on reconnect")
+		}
+		learned, err := db.LoadLearnedSkills(ctx, r.ID, src)
+		check(err)
+		found := false
+		for _, sk := range learned[0] {
+			if sk.ID == 423 && sk.Level == 1 && sk.Spent == 0 {
+				found = true
+			}
+		}
+		if !found || len(learned[1]) != 0 {
+			t.Fatal("Blink grant or page isolation failed")
+		}
+		_, _, err = applySkillRequest(29, 0, req, db, r, c, g, h, again)
+		if err != characters.ErrPresetInUse || points() != tc.want {
+			t.Fatalf("preset replaced a saved build: %v", err)
+		}
+	}
 }
 
 func TestSkillResetGuardAndReceipt(t *testing.T) {

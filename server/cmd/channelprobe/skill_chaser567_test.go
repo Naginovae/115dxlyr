@@ -113,4 +113,18 @@ func TestSkillChaser567Replay(t *testing.T) {
 	if len(learned[0])+len(learned[1]) != 0 || points != [2]uint16{total, total} {
 		t.Fatalf("reset left learned rows or refunded free SP: %v %v", learned, points)
 	}
+	for _, stage := range []byte{2, 3} {
+		r.Awakening = stage
+		pages, _, err := loadRoleSkillTrees(db, r, c, g, h)
+		check(err)
+		for i, page := range pages {
+			ranks := map[uint16]byte{}
+			for _, sk := range page {
+				ranks[sk.ID] = sk.Level
+			}
+			if ranks[423] != 0 || (stage == 2 && ranks[422] != 0) || (stage == 3 && (ranks[422] != 1 || ranks[397] == 0)) {
+				t.Fatalf("incorrect battle mage grants at stage %d, page %d: %v", stage, i, ranks)
+			}
+		}
+	}
 }

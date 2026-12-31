@@ -22,7 +22,8 @@ const skillOptionsTable = `CREATE TABLE IF NOT EXISTS skill_options(
 
 const evolutionBudget = 5
 
-func (s *Store) EnableSkillEnhancement567() { s.skillEnhancement567 = true }
+func (s *Store) EnableSkillEnhancement567()       { s.skillEnhancement567 = true }
+func (s *Store) SkillEnhancement567Enabled() bool { return s.skillEnhancement567 }
 
 type SkillOptions struct {
 	Points      uint32

@@ -11,7 +11,8 @@ func TestChaserQuantize567(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(original.Professions[0].SkillDefinitions) != 0 || len(next.Professions[1].SkillDefinitions) != 0 {
+	_, leaked := next.Professions[1].SkillDefinitions[424]
+	if len(original.Professions[0].SkillDefinitions) != 0 || len(original.Professions[1].SkillDefinitions) != 0 || leaked {
 		t.Fatal("new skill leaked into the old catalog or another class")
 	}
 	p := next.Professions[0]

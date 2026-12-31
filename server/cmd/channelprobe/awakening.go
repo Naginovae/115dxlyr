@@ -47,7 +47,8 @@ func prepareAwakening(store *characters.Store, r characters.Role, starter catalo
 		return empty, err
 	}
 	base = bytes.Clone(base)
-	trees, skills, err := loadRoleSkillTrees(store, r, starter, gp, hotbar, base)
+	var points [2]uint16
+	trees, skills, err := loadRoleSkillSnapshot(store, r, starter, gp, hotbar, &points, base)
 	if err != nil {
 		return empty, err
 	}
@@ -59,12 +60,19 @@ func prepareAwakening(store *characters.Store, r characters.Role, starter catalo
 	if err != nil {
 		return empty, err
 	}
-	return awakeningUpdate{role: r, baseline: base, trees: trees, packets: []entryPacket{
+	update := awakeningUpdate{role: r, baseline: base, trees: trees, packets: []entryPacket{
 		{"awakening_identity", 0, 2, identity},
 		{"awakening_skills", 0, 19, skills},
 		{"awakening_detail", 0, 2, detail},
 		{"awakening_ack", 1, awakeningCommand, []byte{1, 0, 0, 0, 0, 0, 0, 0}},
-	}}, nil
+	}}
+	// A character advanced directly from the tutorial can still have
+	// its level-2 N37. Use the same post-refund SP snapshot as N19.
+	if store.SkillEnhancement567Enabled() && r.Awakening == 3 {
+		update.packets = append(update.packets, entryPacket{"awakening_points", 0, 37,
+			gamewire.ExperiencePoints(r.Level, xp, points)})
+	}
+	return update, nil
 }
 
 func awakenInTown(store *characters.Store, role characters.Role, starter catalog.Starter, qc *catalog.QuestCatalog, gp catalog.Gameplay, hotbar catalog.Hotbar, base, body []byte) (awakeningUpdate, error) {

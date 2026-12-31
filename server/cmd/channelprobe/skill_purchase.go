@@ -28,6 +28,10 @@ func skillPagePlan(op uint16, store *characters.Store, r characters.Role, c cata
 	if e != nil {
 		return current, nil, e
 	}
+	return applySkillRequest(op, b[0], request, store, r, c, g, h, current, baseline...)
+}
+
+func applySkillRequest(op uint16, page byte, request characters.SkillPurchase, store *characters.Store, r characters.Role, c catalog.Starter, g catalog.Gameplay, h catalog.Hotbar, current [2][]gamewire.Skill, baseline ...[]byte) ([2][]gamewire.Skill, []entryPacket, error) {
 	if c.Source.Checksum != g.Source.Checksum {
 		return current, nil, fmt.Errorf("skill source mismatch")
 	}
@@ -117,7 +121,7 @@ func skillPagePlan(op uint16, store *characters.Store, r characters.Role, c cata
 		name := "skill_reset_ack"
 		if !request.Reset {
 			name = "skill_purchase_ack"
-			ack, err = skillPurchaseAck(b[0], request, points, next, options, current)
+			ack, err = skillPurchaseAck(page, request, points, next, options, current)
 			if err != nil {
 				return characters.SkillLayout{}, err
 			}
