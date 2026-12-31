@@ -81,8 +81,19 @@ func (s *Store) Ascension567CanContinue(ctx context.Context, role int64, source 
 	return ok, err
 }
 
+func (s *Store) EnableCloisterQuests(q *catalog.QuestCatalog) error {
+	if q == nil || len(q.Source.Checksum) != 64 || !q.Quests[catalog.CloisterIntro].CloisterActive() || !q.Quests[catalog.CloisterVisit].CloisterActive() {
+		return fmt.Errorf("missing nightmare cloister quest chain")
+	}
+	if _, err := s.db.Exec(createRoadCompletions); err != nil {
+		return err
+	}
+	s.cloisterQuestSource = q.Source.Checksum
+	return nil
+}
+
 type accountQuestEvents struct {
-	road, destiny3, ascension bool
+	road, destiny3, ascension, cloister bool
 }
 
 func (s *Store) accountQuestEvents(source string) accountQuestEvents {
@@ -90,11 +101,16 @@ func (s *Store) accountQuestEvents(source string) accountQuestEvents {
 		road:      source != "" && source == s.roadQuestSource,
 		destiny3:  source != "" && source == s.destiny3QuestSource,
 		ascension: source != "" && source == s.ascensionQuestSource,
+		cloister:  source != "" && source == s.cloisterQuestSource,
 	}
 }
 
 func (events accountQuestEvents) name(id uint16) string {
 	switch id {
+	case catalog.CloisterIntro, catalog.CloisterVisit:
+		if events.cloister {
+			return "噩梦回廊"
+		}
 	case catalog.PrimevalRoadIntro, 26588, catalog.PrimevalRoadMaterialQuest:
 		if events.road {
 			return "太初之路"
@@ -120,7 +136,8 @@ const questsWithAccountCompletions = `
 		WHERE account=(SELECT account FROM characters WHERE id=?) AND source=?
 			AND ((? AND quest_id IN (26598,26588,26589))
 			  OR (? AND quest_id IN (26585,26586,26587))
-			  OR (? AND quest_id BETWEEN 26606 AND 26609)))
+			  OR (? AND quest_id BETWEEN 26606 AND 26609)
+			  OR (? AND quest_id IN (26533,26534))))
 	SELECT quest_id,status,remaining,source FROM quests
 	WHERE character_id=? AND (source<>? OR quest_id NOT IN (SELECT quest_id FROM done))
 	UNION ALL

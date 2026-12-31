@@ -482,6 +482,14 @@ func main() {
 			gamewire.SetPermanentItems(permanentItems, gameplay.TimedItems)
 		}
 	}
+	var cloister *catalog.Cloister
+	if cn567 {
+		var err error
+		cloister, err = loadCloister(filepath.Dir(*events567Path), &wc, &qc, store)
+		if err != nil {
+			panic(fmt.Errorf("load nightmare cloister: %w", err))
+		}
+	}
 	var raids localRaidChannels
 	var conquests conquestDirectory
 	recruitment := make(map[uint32]catalog.RaidRecruitment)
@@ -1121,6 +1129,7 @@ func main() {
 				var tutorialSession *tutorial.Session
 				var destiny *destinyRun
 				var trial *destiny3Run
+				var corridor *cloisterRun
 				var lastExit recentDungeonExit
 				var preludeExit ascensionExit567
 				var preludeGate *quest.Session
@@ -2694,6 +2703,7 @@ func main() {
 					lastSkill = skillReceipt{}
 					destiny = nil
 					trial = nil
+					corridor = nil
 					lastExit = recentDungeonExit{}
 					rule := recruitment[c.Type]
 					raid = raidSession{rule: rule, course: solo.raids[rule.Raid], routes: solo.modes[rule.Raid]}
@@ -2767,6 +2777,9 @@ func main() {
 					}
 					openEvents = raid.pickerEvents565(c.Type, openEvents)
 					openEvents, calendar := activities.loginList(c.Type, openEvents)
+					if c.Type == 22 && cloister.Current(time.Now()) != nil {
+						openEvents = cloisterEvents(openEvents)
+					}
 					if len(openEvents) > 0 {
 						payload108, buildErr := gamewire.CalendarEvents565(openEvents, calendar)
 						if buildErr != nil {
@@ -2775,6 +2788,16 @@ func main() {
 							event(map[string]any{"kind": "active_events_108_send_error", "error": sendErr.Error()})
 						} else {
 							event(map[string]any{"kind": "active_events_108_sent", "ids": openEvents, "count": len(openEvents), "plain_bytes": len(payload108)})
+							if c.Type == 22 && cloister.Current(time.Now()) != nil {
+								p, err := cloisterProfilePacket(cloister, store, r.ID, time.Now(), nil)
+								if err != nil {
+									event(map[string]any{"kind": "cloister_profile_error", "error": err.Error()})
+								} else if send(p.Kind, p.ID, p.Body) != nil {
+									return false
+								} else {
+									event(map[string]any{"kind": "cloister_profile", "role": r.ID, "week": binary.LittleEndian.Uint16(p.Body)})
+								}
+							}
 							if cn567 && c.Type == 22 && destiny3Config != nil && !destiny3Config.syncGrowth(store, r.ID, time.Now(), send, event) {
 								return false
 							}
@@ -2863,6 +2886,7 @@ func main() {
 					megaphone.leave()
 					destiny = nil
 					trial = nil
+					corridor = nil
 					skillGuide = skillGuideSession{}
 					lastExit = recentDungeonExit{}
 					raid = raidSession{}
@@ -2964,6 +2988,7 @@ func main() {
 					tutorialSession = nil
 					destiny = nil
 					trial = nil
+					corridor = nil
 					lastExit.record(time.Now(), townSession)
 					for _, p := range returnPackets {
 						if send(p.Kind, p.ID, p.Body) != nil {
@@ -3067,6 +3092,22 @@ func main() {
 						return err == nil && refreshActorDetail("town_medicine_speed", items, selected.ID, true)
 					}) {
 						return
+					}
+					if corridor != nil {
+						if selected == nil || tutorialSession != corridor.scene || !tutorialSession.Active || tutorialSession.Role != selected.ID {
+							corridor = nil
+						} else if !time.Now().Before(corridor.deadline()) {
+							pp, leave, err := corridor.tick(time.Now())
+							if err != nil {
+								event(map[string]any{"kind": "cloister_timer_error", "error": err.Error(), "role": selected.ID})
+								leave = true
+							}
+							event(map[string]any{"kind": "cloister_timer", "floor": tutorialSession.Room.Y, "cleared": corridor.floors, "finished": corridor.finished, "leave": leave})
+							if !sendRaid(pp) || leave && !returnNormal("cloister_exit") {
+								return
+							}
+							continue
+						}
 					}
 					if e := recovery.heartbeat(time.Now()); e != nil {
 						event(map[string]any{"kind": "legion_resume_error", "error": e.Error()})
@@ -3258,7 +3299,7 @@ func main() {
 					if selected != nil && canSyncConquests(*selected) && weekly.owner == selected.ID {
 						panelAt = weekly.until
 					}
-					for _, at := range []time.Time{nextDungeonAt, wornFallbackAt, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until, panelAt} {
+					for _, at := range []time.Time{nextDungeonAt, wornFallbackAt, avatarRowsAt, raid.readyAt, deathAt, run.nextAt, legion.readyAt, conquest.timer(), medicineState.until, panelAt, corridor.deadline()} {
 						if !at.IsZero() && (deadline.IsZero() || at.Before(deadline)) {
 							deadline = at
 						}
@@ -3267,6 +3308,9 @@ func main() {
 					frame, e := frames.Read(conn)
 					if e != nil {
 						if ne, ok := e.(net.Error); ok && ne.Timeout() {
+							if at := corridor.deadline(); !at.IsZero() && !time.Now().Before(at) {
+								continue
+							}
 							if !panelAt.IsZero() && !time.Now().Before(panelAt) {
 								continue
 							}
@@ -3498,6 +3542,87 @@ func main() {
 							}
 						case frame.ID == 1270 && !devil.refresh(selected.ID, false):
 							return
+						}
+					}
+					if cloister != nil && c.Type == 22 && selected != nil && townSession != nil && frame.Kind == 1 {
+						if frame.ID == gamewire.CloisterAllocate {
+							set, err := gamewire.CloisterAllocation(plain)
+							if err == nil && (townSession.Transient || selected.Level < 110 || selected.Mode == characters.CharacterModeOdyssey || tutorialSession != nil && tutorialSession.Active) {
+								err = fmt.Errorf("请返回城镇后调整回廊成长点。")
+							}
+							var p gamewire.RaidPacket
+							if err == nil {
+								p, err = cloisterProfilePacket(cloister, store, selected.ID, time.Now(), &set)
+							}
+							if err != nil {
+								event(map[string]any{"kind": "cloister_allocate_rejected", "error": err.Error()})
+								if send(0, 12, entryNotice(uint16(selected.ID), err)) != nil {
+									return
+								}
+							} else if send(p.Kind, p.ID, p.Body) != nil {
+								return
+							}
+							continue
+						}
+						if corridor != nil && corridor.scene == tutorialSession && corridor.handles(frame.ID) {
+							pp, err := corridor.handle(frame.ID, plain, time.Now())
+							rec := map[string]any{"kind": "cloister_step", "role": selected.ID, "command": frame.ID, "len": len(plain), "floor": tutorialSession.Room.Y, "map": tutorialSession.Room.ID, "cleared": corridor.floors, "select": corridor.waiting, "finished": corridor.finished}
+							if err != nil {
+								rec["error"] = err.Error()
+								if send(1, frame.ID, []byte{0, 4, 0}) != nil {
+									return
+								}
+							}
+							event(rec)
+							if !sendRaid(pp) {
+								return
+							}
+							continue
+						}
+						if frame.ID >= gamewire.CloisterSelect && frame.ID <= gamewire.CloisterReport {
+							event(map[string]any{"kind": "cloister_outside_run", "command": frame.ID, "town": townSession.Position.Town, "len": len(plain)})
+							if send(1, frame.ID, []byte{0, 4, 0}) != nil {
+								return
+							}
+							continue
+						}
+						if (frame.ID == 15 || frame.ID == 16) && len(plain) >= 4 {
+							id := binary.LittleEndian.Uint32(plain)
+							if cloisterEntryRequest(cloister, townSession.Position, frame.ID, plain) &&
+								(id != 0 || selected.Level >= 110 && selected.Mode != characters.CharacterModeOdyssey && !townSession.Transient) {
+								var next *cloisterRun
+								var pp []gamewire.RaidPacket
+								var err error
+								if len(deferredBirth) != 0 || nextDungeon != nil || raid.roster.Key != 0 || tutorialSession != nil && tutorialSession.Active {
+									err = fmt.Errorf("请先退出当前副本或攻坚队。")
+								} else {
+									next, pp, err = beginCloister(cloister, townSession, frame.ID, plain, time.Now())
+								}
+								if err != nil {
+									event(map[string]any{"kind": "cloister_entry_rejected", "command": frame.ID, "dungeon": id, "error": err.Error()})
+									if send(1, frame.ID, []byte{0, 4, 0}) != nil || send(0, 12, entryNotice(uint16(selected.ID), err)) != nil {
+										return
+									}
+									continue
+								}
+								normalGate, selectorReturnPending = true, false
+								lastExit = recentDungeonExit{}
+								if next != nil {
+									corridor, tutorialSession = next, next.scene
+									if questSession != nil {
+										questSession.InDungeon = true
+									}
+								}
+								gateEvent := map[string]any{"kind": "cloister_gate", "command": frame.ID, "role": selected.ID, "requested": id, "dungeon": id}
+								if next != nil {
+									gateEvent["dungeon"], gateEvent["map"], gateEvent["week"] = next.week.Dungeon.ID, next.scene.Room.ID, next.week.Index
+								}
+								event(gateEvent)
+								if !sendRaid(pp) {
+									return
+								}
+								continue
+							}
 						}
 					}
 					if destiny3Config != nil && c.Type == 22 && selected != nil && frame.Kind == 1 && gamewire.IsDestiny3Change(frame.ID, plain) {
@@ -4392,7 +4517,8 @@ func main() {
 								continue
 							}
 							if e == nil && !r.IsCurrentAreaSentinel() && (!raids.allowTown(c.Type, r.Town) || !course.areaAllowed(&conquest, r.Area) ||
-								cn567 && r.Town == catalog.Destiny3Town && (!destiny3Enabled || c.Type != 22)) {
+								cn567 && r.Town == catalog.Destiny3Town && (!destiny3Enabled || c.Type != 22) ||
+								r.Town == catalog.CloisterTown && (c.Type != 22 || cloister.Current(time.Now()) == nil)) {
 								event(map[string]any{"kind": "raid_wrong_channel", "role": selected.ID, "channel_type": c.Type, "town": r.Town})
 								if send(1, 36, gamewire.AreaFailure(4, r.Town, r.Area)) != nil {
 									return

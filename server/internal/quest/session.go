@@ -177,7 +177,7 @@ func (s *Session) Available(qs []characters.QuestState) []uint32 {
 		if strings.HasPrefix(strings.ToLower(d.Script.Path), "n_quest/expertjob/") {
 			visibleByNPC = true
 		}
-		if len(d.Pending) > 0 || !supportedQuestGrade(d.Grade, s.Role.Mode) || !visibleByNPC || (d.IsEvent && !d.PrimevalRoadActive() && !d.Destiny3Active()) || d.HasCreatureRequirement || d.HasExpertRequirement || uint32(s.Role.Level) < d.MinimumLevel || uint32(s.Role.Level) > d.MaximumLevel {
+		if len(d.Pending) > 0 || !supportedQuestGrade(d.Grade, s.Role.Mode) || !visibleByNPC || (d.IsEvent && !d.PrimevalRoadActive() && !d.Destiny3Active() && !d.CloisterActive()) || d.HasCreatureRequirement || d.HasExpertRequirement || uint32(s.Role.Level) < d.MinimumLevel || uint32(s.Role.Level) > d.MaximumLevel {
 			continue
 		}
 		allowed := len(d.Jobs) == 0
@@ -464,8 +464,11 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		return nil, fmt.Errorf("equipment slot quest requires town")
 	}
 	journal := id == 34 && s.roadJournalSubmission(d, p)
-	if d.PrimevalRoadActive() || d.Destiny3Active() {
+	if d.PrimevalRoadActive() || d.Destiny3Active() || d.CloisterActive() {
 		event := "太初之路"
+		if d.CloisterActive() {
+			event = "噩梦回廊"
+		}
 		if d.Destiny3Active() {
 			event = "命运抉择：神之试炼"
 		}
@@ -489,7 +492,8 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 			if id == 31 {
 				pos := s.World.Position
 				start := cells(d.Script.Cells, "[npc index]")
-				atStart := d.PrimevalRoadStart(pos.Town, pos.Area) || d.Destiny3Start(pos.Town, pos.Area)
+				atStart := d.PrimevalRoadStart(pos.Town, pos.Area) || d.Destiny3Start(pos.Town, pos.Area) ||
+					d.CloisterActive() && pos.Town == 38 && pos.Area == 1
 				if !atStart || len(start) != 1 || !s.HasNPC(uint32(start[0].Value)) {
 					return nil, fmt.Errorf("请在活动任务指定的 NPC 处接取。")
 				}

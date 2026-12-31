@@ -47,12 +47,12 @@ func destiny3TownEvents(enabled bool, ids []uint16) []uint16 {
 }
 
 func previousEventTown(d3 bool, road *catalog.PrimevalRoad, s *world.Session, body []byte) ([]world.Packet, error) {
-	if !d3 || s.Position.Town != catalog.Destiny3Town {
+	if s.Position.Town != catalog.CloisterTown && (!d3 || s.Position.Town != catalog.Destiny3Town) {
 		return previousRoadTown(road, s, body)
 	}
 	back := s.Position.Return
 	if len(body) != 0 || s.Transient || s.Catalog == nil || s.Position.Area != 0 || back == nil || back.Town != 38 || back.Area != 1 {
-		return nil, fmt.Errorf("invalid destiny III origin")
+		return nil, fmt.Errorf("invalid event town origin")
 	}
 	if err := s.Validate(*back); err != nil {
 		return nil, err
@@ -62,6 +62,14 @@ func previousEventTown(d3 bool, road *catalog.PrimevalRoad, s *world.Session, bo
 }
 
 func handleEventTown(d3 bool, road *catalog.PrimevalRoad, s *world.Session, id uint16, body []byte) ([]world.Packet, error) {
+	if s.Position.Town == catalog.CloisterTown {
+		return handleCloisterTown(s, id, body)
+	}
+	if id == 36 {
+		if m, e := gamewire.DecodeAreaChange(body); e == nil && m.Town == catalog.CloisterTown {
+			return handleCloisterTown(s, id, body)
+		}
+	}
 	if !d3 {
 		return handleRoadTown(road, s, id, body)
 	}

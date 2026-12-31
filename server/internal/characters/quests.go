@@ -63,8 +63,8 @@ func (s *Store) MarkTutorialComplete(ctx context.Context, id int64, source strin
 func (s *Store) Quests(ctx context.Context, id int64, source string) ([]QuestState, error) {
 	var rows *sql.Rows
 	var e error
-	if events := s.accountQuestEvents(source); events.road || events.destiny3 || events.ascension {
-		rows, e = s.db.QueryContext(ctx, questsWithAccountCompletions, id, source, events.road, events.destiny3, events.ascension, id, source)
+	if events := s.accountQuestEvents(source); events.road || events.destiny3 || events.ascension || events.cloister {
+		rows, e = s.db.QueryContext(ctx, questsWithAccountCompletions, id, source, events.road, events.destiny3, events.ascension, events.cloister, id, source)
 	} else {
 		rows, e = s.db.QueryContext(ctx, "SELECT quest_id,status,remaining,source FROM quests WHERE character_id=? ORDER BY quest_id", id)
 	}

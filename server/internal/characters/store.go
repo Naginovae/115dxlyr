@@ -55,6 +55,7 @@ type Store struct {
 	ascensionQuestSource string
 	roadSearch           *catalog.PrimevalRoad // set at startup only for the local 801 event
 	destiny3QuestSource  string
+	cloisterQuestSource  string
 	creatureThresholds   atomic.Pointer[creatureLevels]
 	shopContracts        *catalog.ShopContracts     // immutable after service initialization
 	vaultRules           *catalog.AccountVaultRules // set once during CN bootstrap
