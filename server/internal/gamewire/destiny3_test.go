@@ -17,6 +17,36 @@ func TestDestiny3Entry(t *testing.T) {
 	}
 }
 
+func TestDestiny3EndlessFrames(t *testing.T) {
+	for _, size := range []int{8, 16} {
+		for _, tc := range []struct {
+			op         uint16
+			a, b, want byte
+		}{{2501, 0, 0, 0}, {2501, 1, 0, 1}, {2502, 0x40, 8, 8}, {2503, 0, 0, 0}} {
+			body := make([]byte, size)
+			body[0], body[1] = tc.a, tc.b
+			if got, err := DecodeDestiny3Endless(tc.op, body); err != nil || got != tc.want {
+				t.Fatal(tc, got, err)
+			}
+			body[size-1] = 1
+			if _, err := DecodeDestiny3Endless(tc.op, body); err == nil {
+				t.Fatal("nonzero tail", tc)
+			}
+		}
+	}
+	for _, tc := range []struct {
+		op   uint16
+		body []byte
+	}{
+		{2501, nil}, {2501, make([]byte, 17)}, {2501, []byte{2, 0, 0, 0, 0, 0, 0, 0}},
+		{2502, make([]byte, 8)}, {2503, []byte{1, 0, 0, 0, 0, 0, 0, 0}}, {2504, make([]byte, 8)},
+	} {
+		if _, err := DecodeDestiny3Endless(tc.op, tc.body); err == nil {
+			t.Fatal("invalid command", tc)
+		}
+	}
+}
+
 func TestDestiny3EntryReply(t *testing.T) {
 	boards := [5][2]byte{{1, 0}, {2, 1}, {8, 2}, {7, 3}, {9, 4}}
 	want := []byte{1, 0, 0, 0, 0, 1, 0, 2, 1, 8, 2, 7, 3, 9, 4}

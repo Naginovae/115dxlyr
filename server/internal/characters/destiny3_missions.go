@@ -163,6 +163,13 @@ func (s *Store) updateDestiny3Missions(ctx context.Context, role int64, now time
 	}
 	n[8] = max(n[8], a.total)
 	// Five regular bosses do not count as floor 8 of endless mode.
+	best, err := bestDestiny3Floor(ctx, tx, a.name)
+	if err != nil {
+		return empty, err
+	}
+	if best >= 8 {
+		n[9] = 1
+	}
 	for i, goal := range destiny3Goals {
 		n[i] = min(n[i], goal)
 		out.Progress[i] = uint16(n[i])

@@ -21,6 +21,7 @@ func Destiny3Growth(p characters.Destiny3Profile) []byte {
 	for i, effect := range p.Equipped {
 		put(b[142+i*4:], effect)
 	}
+	put(b[170:], p.BestFloor)
 	for i, item := range p.Owned {
 		put(b[174+i*4:], item)
 	}

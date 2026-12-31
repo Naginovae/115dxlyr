@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"time"
 
@@ -120,15 +121,51 @@ func (m *raidSession) ticketsAvailable(town *world.Session, costs []catalog.Raid
 	return gamewire.RaidTicketStatus(r.Actor, false, carried), nil
 }
 
+func (m *raidSession) ownsLobby(c channel.Config, role int64, town *world.Session) bool {
+	r := m.roster
+	route, ok := raidRoute(c.Type)
+	return ok && r.Key != 0 && r.State == 0 && town != nil && town.Transient && town.Position.Town == route.town &&
+		role == town.Role.ID && role == int64(r.Actor) && r.Request.Raid == route.raid && c.ServerID <= 255 && c.ChannelID <= 255 &&
+		r.Key == gamewire.RaidKey(r.Actor, byte(c.ServerID), byte(c.ChannelID))
+}
+
+// The Diregie recruiter sends C36 to the airship NPC at (727,156).
+// The deck starts at Y=204. Project this NPC transfer onto the nearest
+// strip below the marker and still run the normal portal and quest checks.
+func (m *raidSession) lobbyLanding(c channel.Config, role int64, town *world.Session, req gamewire.AreaChange, body []byte) []byte {
+	if req.Town != 228 || req.Area != 2 || req.PreviousTown != 228 || req.PreviousArea != 1 ||
+		req.Flag != 5 || req.Extra != 100002895 || req.Tail != [2]byte{} || len(body) < 25 ||
+		m.rule.Raid != 14 || !m.ownsLobby(c, role, town) || town.Position.Area != 1 || town.Catalog == nil {
+		return body
+	}
+	dst := town.Catalog.Areas[catalog.AreaKey(req.Town, req.Area)]
+	if dst.MapPath != "contents/2025/delezie_of_plague/town/azuremain.map" {
+		return body
+	}
+	var y uint16
+	for _, w := range dst.Walkable {
+		if world.Contains(w, req.X, req.Y) {
+			return body
+		}
+		if w[1] > int32(req.Y) && w[1] <= int32(req.Y)+64 && w[1] <= 65535 &&
+			(y == 0 || uint16(w[1]) < y) && world.Contains(w, req.X, uint16(w[1])) {
+			y = uint16(w[1])
+		}
+	}
+	if y == 0 {
+		return body
+	}
+	adjusted := bytes.Clone(body)
+	binary.LittleEndian.PutUint16(adjusted[10:], y)
+	return adjusted
+}
+
 // The client checks the leader and the member list against its current
 // waiting area *before* sending C2089. Project the accepted town position
 // into both copies of the member, even when no formation command follows.
 func (m *raidSession) syncLobby(c channel.Config, role int64, town *world.Session) ([]gamewire.RaidPacket, error) {
 	r := m.roster
-	route, ok := raidRoute(c.Type)
-	if !ok || r.Key == 0 || r.State != 0 || town == nil || !town.Transient || town.Position.Town != route.town ||
-		role != town.Role.ID || role != int64(r.Actor) || r.Request.Raid != route.raid || c.ServerID > 255 || c.ChannelID > 255 ||
-		r.Key != gamewire.RaidKey(r.Actor, byte(c.ServerID), byte(c.ChannelID)) {
+	if !m.ownsLobby(c, role, town) {
 		return nil, nil
 	}
 	if uint32(r.Area) == town.Position.Area {

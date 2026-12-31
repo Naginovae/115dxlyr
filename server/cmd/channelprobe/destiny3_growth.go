@@ -15,7 +15,7 @@ func (r *destiny3Rules) syncGrowth(store *characters.Store, role int64, now time
 		event(map[string]any{"kind": "destiny3_profile_error", "role": role, "error": err.Error()})
 		return true
 	}
-	event(map[string]any{"kind": "destiny3_profile", "role": role, "total": p.Total, "weekly": p.Weekly, "ranks": p.Bless, "equipped": p.Equipped, "owned": p.Owned})
+	event(map[string]any{"kind": "destiny3_profile", "role": role, "total": p.Total, "weekly": p.Weekly, "best_floor": p.BestFloor, "ranks": p.Bless, "equipped": p.Equipped, "owned": p.Owned})
 	return send(0, 2047, gamewire.Destiny3Growth(p)) == nil
 }
 

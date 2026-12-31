@@ -3848,7 +3848,7 @@ func main() {
 									return
 								}
 								continue
-							case 1895, 1897, 1945:
+							case 1895, 1897, 1945, 2501, 2502, 2503:
 								event(map[string]any{"kind": "destiny3_phase_request", "command": frame.ID, "bytes": len(plain), "role": selected.ID})
 								if activeTrial == nil {
 									continue
@@ -3871,6 +3871,9 @@ func main() {
 										activity.trialNode567(trial, plain)
 									}
 								case 1895:
+									if trial.continuation != destiny3Undecided {
+										continue // a late result must not reopen the five-stage screen
+									}
 									var reply []byte
 									reply, phaseErr = trial.result(plain)
 									if phaseErr != nil {
@@ -3879,7 +3882,13 @@ func main() {
 									if send(1, 1895, reply) != nil {
 										return
 									}
-									event(map[string]any{"kind": "destiny3_result_sent", "role": selected.ID, "run": trial.key, "completed": trial.completed, "earned": trial.earned, "success": phaseErr == nil})
+									event(map[string]any{"kind": "destiny3_result_sent", "role": selected.ID, "run": trial.key, "completed": trial.completed, "earned": trial.earned, "success": phaseErr == nil, "cleared": phaseErr == nil && trial.completed == len(trial.boards)})
+								case 2501, 2502, 2503:
+									var sent bool
+									sent, phaseErr = trial.handleEndless(frame.ID, plain, time.Now(), &activity, send, event)
+									if !sent {
+										return
+									}
 								}
 								if phaseErr != nil {
 									event(map[string]any{"kind": "destiny3_phase_rejected", "role": selected.ID, "command": frame.ID, "run": trial.key, "error": phaseErr.Error()})
@@ -4356,6 +4365,9 @@ func main() {
 									return
 								}
 								continue
+							}
+							if e == nil && !normalGate && nextDungeon == nil && selected != nil {
+								plain = raid.lobbyLanding(c, selected.ID, townSession, r, plain)
 							}
 						}
 						if login567 && frame.ID == 36 && selected.Mode == characters.CharacterModeOdyssey && (tutorialSession == nil || !tutorialSession.Active) {

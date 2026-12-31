@@ -84,6 +84,10 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 	if snapshot.modeCount() != 29 {
 		t.Fatalf("expected 29 raid modes, got %d", snapshot.modeCount())
 	}
+	wc, err := catalog.LoadWorld(filepath.Join(filepath.Dir(path), "world.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, route := range localRaidRoutes {
 		id := route.raid
 		if id == 0 {
@@ -159,12 +163,42 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 						t.Fatal("replaced active course")
 					}
 				}
-				town.Position.Area = 2
+				if id == 14 {
+					town.Catalog = &wc
+					raw, _ := hex.DecodeString("e400000002000000d7029c0005e400000001004fecf505000000000000000000")
+					req, err := gamewire.DecodeAreaChange(raw)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := town.Handle(36, raw); err == nil || town.Position.Area != 1 {
+						t.Fatal("expected the original off-deck marker to be rejected")
+					}
+					wrong := req
+					wrong.Extra++
+					for _, unchanged := range [][]byte{
+						m.lobbyLanding(c, role.ID+1, town, req, raw),
+						m.lobbyLanding(c, role.ID, town, wrong, raw),
+						(&raidSession{}).lobbyLanding(c, role.ID, town, req, raw),
+					} {
+						if binary.LittleEndian.Uint16(unchanged[10:]) != 156 {
+							t.Fatal("changed a transfer outside the raid lobby")
+						}
+					}
+					move := m.lobbyLanding(c, role.ID, town, req, raw)
+					packets, err := handleEventTown(false, nil, town, 36, move)
+					if err != nil || len(packets) != 3 || packets[0].ID != 36 || packets[0].Body[0] != 1 ||
+						town.Position.Area != 2 || town.Position.X != 727 || town.Position.Y != 204 ||
+						binary.LittleEndian.Uint16(raw[10:]) != 156 {
+						t.Fatalf("Diregie airship transfer: %+v, %v", town.Position, err)
+					}
+				} else {
+					town.Position.Area = 2
+				}
 				if id == 2 && mode == "single" {
 					town.Position.Area = 33
 				}
-				if _, err = m.syncLobby(c, role.ID, town); err != nil {
-					t.Fatal(err)
+				if _, err = m.syncLobby(c, role.ID, town); err != nil || uint32(m.roster.Area) != town.Position.Area {
+					t.Fatalf("lobby sync: %d / %d, %v", m.roster.Area, town.Position.Area, err)
 				}
 				cmd := uint16(2089)
 				start, _ := hex.DecodeString("80000100000001000000000000000000")

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"dnflocal/internal/catalog"
+	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
 	"dnflocal/internal/pvf"
 	"dnflocal/internal/tutorial"
@@ -86,6 +87,15 @@ func (r *destiny3Rules) installClearItem(g *catalog.Gameplay) error {
 	return nil
 }
 
+type destiny3Continuation byte
+
+const (
+	destiny3Undecided destiny3Continuation = iota
+	destiny3Leaving
+	destiny3Endless
+	destiny3EndlessDone
+)
+
 type destiny3Run struct {
 	scene           *tutorial.Session
 	rules           *destiny3Rules
@@ -98,6 +108,8 @@ type destiny3Run struct {
 	completed, last int
 	score, earned   uint32
 	finished        bool
+	continuation    destiny3Continuation
+	floor           byte
 }
 
 func (rules *destiny3Rules) start(scene *tutorial.Session, now time.Time) *destiny3Run {
@@ -132,10 +144,23 @@ func (r *destiny3Run) node(body []byte, now time.Time) error {
 	b := r.boards[stage]
 	phase, grid, preset := stage+1, int(b[0]), int(b[1])
 	n, ok := r.rules.grids.Node(phase, grid, preset, id)
-	if !ok || (r.last < 0 && id != 0) || (r.last >= 0 && !r.rules.grids.CanMove(phase, grid, preset, r.last, id)) {
+	// 56.7.15 reports the start of board one, but after a boss the
+	// next C1945 normally names a neighbour of the new start. Accept
+	// both forms, without skipping any edge or crediting a rejected move.
+	from, score := r.last, r.score
+	if stage > 0 && from < 0 && id != 0 {
+		start, valid := r.rules.grids.Node(phase, grid, preset, 0)
+		if !valid || start.Type != 1 {
+			return fmt.Errorf("invalid destiny III start on phase %d", phase)
+		}
+		from = 0
+		mask |= 1
+		score += r.rules.rewards.NodePoints[stage][start.Type]
+	}
+	if !ok || (from < 0 && id != 0) || (from >= 0 && !r.rules.grids.CanMove(phase, grid, preset, from, id)) {
 		return fmt.Errorf("invalid destiny III path %d: %d -> %d", phase, r.last, id)
 	}
-	score := r.score + r.rules.rewards.NodePoints[stage][n.Type]
+	score += r.rules.rewards.NodePoints[stage][n.Type]
 	if n.Type == 3 {
 		if len(n.Next) != 0 || len(n.WaveIDs) == 0 || r.last <= 0 {
 			return fmt.Errorf("destiny III missing phase boss")
@@ -189,4 +214,84 @@ func (r *destiny3Run) result(body []byte) ([]byte, error) {
 	}
 	r.finished = true
 	return gamewire.Destiny3ResultReply(r.completed, r.earned, r.paid), nil
+}
+
+// A successful S2501 starts the next mode on the client. Never send that
+// ACK for Exit (the client immediately follows it with C72), or twice for
+// a repeated click. Keep the same scene, build and five boss receipts.
+func (r *destiny3Run) endless(op uint16, body []byte) ([]byte, error) {
+	value, err := gamewire.DecodeDestiny3Endless(op, body)
+	if err != nil {
+		return nil, err
+	}
+	if r == nil || r.scene == nil || !inDestiny3(r.scene, r.scene.Role) || !r.scene.Loaded || !r.finished {
+		return nil, fmt.Errorf("destiny III continuation without a settled scene")
+	}
+	if op == 2501 && value == 0 {
+		r.continuation = destiny3Leaving
+		return nil, nil
+	}
+	if r.completed != len(r.boards) || r.continuation == destiny3Leaving {
+		return nil, fmt.Errorf("destiny III endless requires a full clear in this run")
+	}
+	switch op {
+	case 2501:
+		if r.continuation != destiny3Undecided {
+			return nil, nil
+		}
+		if r.scene.PlayerDead() {
+			return nil, fmt.Errorf("destiny III cannot continue after defeat")
+		}
+		r.continuation = destiny3Endless
+		return []byte{1}, nil
+	case 2502:
+		if r.continuation != destiny3Endless || r.scene.PlayerDead() {
+			return nil, fmt.Errorf("destiny III floor outside live endless mode")
+		}
+		if value <= r.floor {
+			return []byte{1}, nil
+		}
+		if value != r.floor+1 {
+			return nil, fmt.Errorf("unexpected destiny III floor %d after %d", value, r.floor)
+		}
+		if err := r.scene.Store.RecordDestiny3Floor(context.Background(), r.scene.Role, r.key, value, r.rules.source); err != nil {
+			return nil, err
+		}
+		r.floor = value
+		return []byte{1}, nil
+	case 2503:
+		if r.continuation != destiny3Endless && r.continuation != destiny3EndlessDone {
+			return nil, fmt.Errorf("destiny III endless result before entry")
+		}
+		r.continuation = destiny3EndlessDone
+		return []byte{1, r.floor, 0}, nil
+	}
+	return nil, fmt.Errorf("invalid destiny III continuation command %d", op)
+}
+
+func (r *destiny3Run) handleEndless(op uint16, body []byte, now time.Time, activity *activitySession, send attendanceSender, log func(map[string]any)) (bool, error) {
+	oldFloor, oldState := r.floor, r.continuation
+	reply, err := r.endless(op, body)
+	if err != nil {
+		return send(1, op, characters.Refusal()) == nil, err
+	}
+	if reply != nil && send(1, op, reply) != nil {
+		return false, nil
+	}
+	if oldFloor == r.floor && oldState == r.continuation {
+		return true, nil
+	}
+	log(map[string]any{"kind": "destiny3_continuation", "role": r.scene.Role, "run": r.key,
+		"command": op, "state": r.continuation, "floor": r.floor})
+	if r.floor == 0 || r.continuation == destiny3Leaving {
+		return true, nil
+	}
+	if !r.rules.syncGrowth(r.scene.Store, r.scene.Role, now, send, log) {
+		return false, nil
+	}
+	if activity.trialMissions567 && (r.floor == 8 || r.continuation == destiny3EndlessDone) {
+		_, err := activity.trialPanel567(now, characters.Destiny3MissionStep{})
+		activity.report("trial-endless", err)
+	}
+	return true, nil
 }

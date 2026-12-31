@@ -75,6 +75,39 @@ func DecodeDestiny3Result(b []byte) (phase int, err error) {
 	return int(p), nil
 }
 
+// C2501 carries a single choice. C2502 is a two-byte report (the first
+// byte is unspecified, the second is the completed group of three waves).
+// C2503 sends a zero byte and expects two bytes after the status.
+func DecodeDestiny3Endless(op uint16, b []byte) (byte, error) {
+	if len(b) != 8 && len(b) != 16 {
+		return 0, fmt.Errorf("invalid destiny III C%d length %d", op, len(b))
+	}
+	size, value := 1, b[0]
+	switch op {
+	case 2501:
+		if value > 1 {
+			return 0, fmt.Errorf("invalid destiny III continuation")
+		}
+	case 2502:
+		size, value = 2, b[1]
+		if value == 0 {
+			return 0, fmt.Errorf("invalid destiny III floor")
+		}
+	case 2503:
+		if value != 0 {
+			return 0, fmt.Errorf("invalid destiny III endless result")
+		}
+	default:
+		return 0, fmt.Errorf("unrecognized destiny III command %d", op)
+	}
+	for _, pad := range b[size:] {
+		if pad != 0 {
+			return 0, fmt.Errorf("invalid destiny III C%d padding", op)
+		}
+	}
+	return value, nil
+}
+
 // Destiny3ResultReply is S1895, not the older event's N2047. Its 57-byte
 // result follows the success flag and includes a sixth, optional reward
 // slot and one trailing zero byte.

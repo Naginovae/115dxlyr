@@ -10,6 +10,7 @@ import (
 
 	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
+	"dnflocal/internal/gamewire"
 	"dnflocal/internal/pvf"
 	"dnflocal/internal/world"
 )
@@ -194,6 +195,153 @@ func TestDestiny3Progress567(t *testing.T) {
 	verifyDestiny3Progress(t, r, now, 5, total)
 }
 
+// 56.7.15 sends 26 reports in this clear. Only the very first board
+// has a separate report for its start, the other four begin on a branch.
+func TestDestiny3BranchStarts567(t *testing.T) {
+	now := time.Date(2026, 12, 31, 7, 0, 0, 0, time.UTC)
+	r := destiny3Trial567(t, now)
+	r.boards = [5][2]byte{{0, 0}, {2, 0}, {9, 2}, {7, 0}, {4, 3}}
+	path := [][]int{
+		{0, 2, 5, 7, 9, 10}, {2, 6, 9, 11, 12}, {2, 6, 10, 14, 15},
+		{1, 3, 4, 7, 10}, {3, 6, 9, 11, 13},
+	}
+	var score uint32
+	for phase, ids := range path {
+		b := r.boards[phase]
+		before := *r
+		if err := r.node(destiny3NodeReport(phase, ids[len(ids)-1]), now); err == nil || *r != before {
+			t.Fatalf("skipped to boss of board %d", phase)
+		}
+		if phase > 0 {
+			score += r.rules.rewards.NodePoints[phase][1]
+		}
+		for _, id := range ids {
+			if err := r.node(destiny3NodeReport(phase, id), now); err != nil {
+				t.Fatalf("board %d, node %d: %v", phase, id, err)
+			}
+			n, _ := r.rules.grids.Node(phase+1, int(b[0]), int(b[1]), id)
+			score += r.rules.rewards.NodePoints[phase][n.Type]
+			before = *r
+			if err := r.node(destiny3NodeReport(phase, 0), now); err != nil || *r != before {
+				t.Fatal("late start report changed run", phase, id, err)
+			}
+		}
+		verifyDestiny3Progress(t, r, now, phase+1, score)
+	}
+	reply, err := r.result([]byte{4, 0, 0, 0, 0, 0, 0, 0})
+	if err != nil || len(reply) != 58 || reply[0] != 1 || binary.LittleEndian.Uint32(reply[1:]) != 5 ||
+		binary.LittleEndian.Uint32(reply[5:]) != score || score == 0 {
+		t.Fatalf("invalid complete result %x: %v", reply, err)
+	}
+	if score != 4230 {
+		t.Fatal("unexpected points for the five-board route", score)
+	}
+	checkDestiny3Endless567(t, r, now, score)
+}
+
+func checkDestiny3Endless567(t *testing.T, r *destiny3Run, now time.Time, score uint32) {
+	t.Helper()
+	// Choosing Exit does not send an affirmative S2501 or allow a later
+	// challenge. Use a copy so both buttons exercise the same valid clear.
+	leave := *r
+	if ack, err := leave.endless(2501, make([]byte, 16)); err != nil || ack != nil {
+		t.Fatal("exit opened endless mode", ack, err)
+	}
+	start := make([]byte, 16)
+	start[0] = 1
+	if _, err := leave.endless(2501, start); err == nil {
+		t.Fatal("reentered after exit")
+	}
+	if _, err := r.endless(2503, make([]byte, 16)); err == nil {
+		t.Fatal("endless result before challenge")
+	}
+	var starts, updates, panels int
+	log := func(e map[string]any) {
+		if e["error"] != nil {
+			t.Fatal(e)
+		}
+	}
+	send := func(kind byte, op uint16, packet []byte) error {
+		switch op {
+		case 2501:
+			if kind != 1 || !bytes.Equal(packet, []byte{1}) {
+				t.Fatal("incorrect endless ACK", packet)
+			}
+			starts++
+		case 2502:
+			if kind != 1 || !bytes.Equal(packet, []byte{1}) {
+				t.Fatal("incorrect floor ACK", packet)
+			}
+		case 2503:
+			if kind != 1 || !bytes.Equal(packet, []byte{1, 8, 0}) {
+				t.Fatal("incorrect endless result", packet)
+			}
+		case 2047:
+			if kind != 0 || len(packet) != 278 || binary.LittleEndian.Uint32(packet[170:]) != uint32(r.floor) {
+				t.Fatal("best floor not updated")
+			}
+			updates++
+		case 2331:
+			panels++
+		default:
+			t.Fatal("unexpected message", op)
+		}
+		return nil
+	}
+	s := activitySession{role: r.scene.Role, store: r.scene.Store, v567: true, trialMissions567: true, send: send, log: log}
+	call := func(op uint16, b []byte) {
+		t.Helper()
+		if sent, err := r.handleEndless(op, b, now, &s, send, log); !sent || err != nil {
+			t.Fatalf("C%d: %v", op, err)
+		}
+	}
+	call(2501, start)
+	call(2501, start)
+	if starts != 1 || r.continuation != destiny3Endless {
+		t.Fatal("challenge must start exactly once")
+	}
+	ctx := t.Context()
+	if err := s.store.RecordDestiny3Floor(ctx, s.role, r.key, 2, r.rules.source); err == nil {
+		t.Fatal("store accepted a skipped floor")
+	}
+	if err := s.store.RecordDestiny3Floor(ctx, s.role+1, r.key, 1, r.rules.source); err == nil {
+		t.Fatal("other character advanced this run")
+	}
+	checkpoint := make([]byte, 16)
+	checkpoint[0], checkpoint[1] = 0x40, 2
+	if _, err := r.endless(2502, checkpoint); err == nil || r.floor != 0 {
+		t.Fatal("accepted out-of-order floor")
+	}
+	for floor := byte(1); floor <= 8; floor++ {
+		checkpoint[1] = floor
+		call(2502, checkpoint)
+		call(2502, checkpoint)
+		m, err := s.store.ProgressDestiny3Missions(ctx, s.role, now, characters.Destiny3MissionStep{})
+		if err != nil || m.CanClaim(9) != (floor == 8) || r.floor != floor {
+			t.Fatal("endless mission", floor, m, err)
+		}
+	}
+	call(2503, make([]byte, 16))
+	call(2503, make([]byte, 16))
+	if updates != 9 || panels != 2 || r.continuation != destiny3EndlessDone {
+		t.Fatal("repeated updates", updates, panels)
+	}
+	if _, err := r.endless(2502, checkpoint); err == nil {
+		t.Fatal("late endless progress")
+	}
+	verifyDestiny3Progress(t, r, now, 5, score)
+	p, err := s.store.Destiny3Profile(ctx, s.role, now.Add(24*time.Hour), r.rules.rewards, r.rules.source, nil)
+	if err != nil || p.BestFloor != 8 || binary.LittleEndian.Uint32(gamewire.Destiny3Growth(p)[170:]) != 8 {
+		t.Fatal("lost best floor", p, err)
+	}
+	for _, expected := range []int{1, 0} {
+		m, err := s.store.ClaimDestiny3Mission(ctx, s.role, now, 9)
+		if err != nil || !m.Claimed[9] || m.Mailed != expected {
+			t.Fatal("incorrect floor-eight claim", m, err)
+		}
+	}
+}
+
 func TestDestiny3AllBoards567(t *testing.T) {
 	now := time.Date(2026, 12, 30, 5, 0, 0, 0, time.UTC)
 	base := destiny3Trial567(t, now)
@@ -246,6 +394,11 @@ func TestDestiny3AllBoards567(t *testing.T) {
 func TestDestiny3Progress567Partial(t *testing.T) {
 	now := time.Date(2026, 12, 30, 5, 0, 0, 0, time.UTC)
 	r := destiny3Trial567(t, now)
+	challenge := make([]byte, 16)
+	challenge[0] = 1
+	if _, err := r.endless(2501, challenge); err == nil {
+		t.Fatal("challenge before result")
+	}
 	reject := func(b []byte) {
 		t.Helper()
 		before := *r
@@ -277,6 +430,12 @@ func TestDestiny3Progress567Partial(t *testing.T) {
 		t.Fatalf("unexpected partial result %x, %v", got, err)
 	}
 	reject(destiny3NodeReport(1, 1))
+	if _, err := r.endless(2501, challenge); err == nil {
+		t.Fatal("challenge after partial clear")
+	}
+	if err := r.scene.Store.RecordDestiny3Floor(t.Context(), r.scene.Role, r.key, 1, r.rules.source); err == nil {
+		t.Fatal("floor after partial clear")
+	}
 	verifyDestiny3Progress(t, r, now, 1, total)
 }
 
