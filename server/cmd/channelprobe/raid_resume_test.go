@@ -240,8 +240,21 @@ func TestRaidResumeCN(t *testing.T) {
 			if err != nil {
 				t.Fatal(id, mode, err)
 			}
+			if id == 14 {
+				s.stages, err = m.diregiePlan()
+				if err != nil {
+					t.Fatal(mode, err)
+				}
+				m.atCamp, current = true, nil
+			}
 			pool := x.raidPool(m.roster)
-			for i, d := range course {
+			for i, d := range s.stages {
+				if id == 14 {
+					if current != nil {
+						t.Fatal("advanced automatically")
+					}
+					current = selectDiregieForTest(t, now, &m, &s, town, 2367, 0)
+				}
 				if current == nil || current.Dungeon.ID != d.ID || s.stage != i {
 					t.Fatal("wrong room", id, mode, i)
 				}
@@ -253,6 +266,12 @@ func TestRaidResumeCN(t *testing.T) {
 						t.Fatal(id, mode, i, err)
 					}
 					next, _, err := m.handleSolo(now, c, home, role, town, cmd, start, &s)
+					if id == 14 {
+						if err != nil || next != nil || !m.atCamp || m.roster.State != 2 {
+							t.Fatal("repeated start forced a raid entry", mode, err)
+						}
+						next = selectDiregieForTest(t, now, &m, &s, town, 2366, 0)
+					}
 					if err != nil || next == nil || next.Dungeon.ID != d.ID || next.Room.ID != current.Room.ID || s.stage != i || m.roster.Request.Difficulty() != mode {
 						t.Fatal(id, mode, i, err)
 					}

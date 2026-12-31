@@ -319,9 +319,6 @@ func (s *soloRun) arrival(m *raidSession) []gamewire.RaidPacket {
 	if s.content == 3 || s.content == 6 || s.content == 7 {
 		m.roster.Phase = m.roster.Request.LegacyPhase(id)
 	}
-	if s.content == 14 {
-		return gamewire.DiregieEnteredPackets(m.roster, id, s.stage, s.started)
-	}
 	if s.content < 13 {
 		return gamewire.SoloEnteredPackets(m.roster, s.stages[s.stage].ID)
 	}
@@ -333,6 +330,9 @@ func (s *soloRun) advance(now time.Time, m *raidSession, town *world.Session, cu
 		return nil, nil, fmt.Errorf("unconfirmed raid stage")
 	}
 	var out []gamewire.RaidPacket
+	if s.content == 14 && (!m.paidSolo(s) || m.atCamp || m.location == 0) {
+		return nil, nil, fmt.Errorf("no active Diregie encounter")
+	}
 	if s.stage+1 == len(s.stages) {
 		earned, err := s.settle(now, town, s.content, soloLimit(m.rule.Raid), pool)
 		if err != nil {
@@ -345,6 +345,10 @@ func (s *soloRun) advance(now time.Time, m *raidSession, town *world.Session, cu
 		out = append(out, m.leave()...)
 		*s = soloRun{}
 		return nil, out, nil
+	}
+	if s.content == 14 {
+		packets, err := m.diregieReturn(now, s, town, current, true, false)
+		return nil, packets, err
 	}
 	next, room, err := m.scene(s.stages[s.stage+1], town.Position)
 	if err != nil {

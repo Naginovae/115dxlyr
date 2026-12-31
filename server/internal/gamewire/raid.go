@@ -198,6 +198,12 @@ func (r RaidRoster) member() ([]byte, error) {
 	binary.LittleEndian.PutUint32(tail[27:], r.Fame)
 	binary.LittleEndian.PutUint32(tail[32:], 80000)
 	location := int32(-1)
+	if r.Request.Raid == 14 && r.State == 2 {
+		// Delezie's active board starts at home (location 0). The client
+		// silently cancels Enter before sending C2367 for an unplaced actor.
+		// N2781 handles subsequent moves until the party returns home.
+		location = 0
+	}
 	if r.Request.Raid == 15 && r.State >= 2 {
 		location = 1
 		if r.Request.Options[4] == 2 {

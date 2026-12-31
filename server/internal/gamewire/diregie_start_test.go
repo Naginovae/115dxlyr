@@ -107,7 +107,7 @@ func TestDiregieWorldPackets(t *testing.T) {
 	}
 	u32 := binary.LittleEndian.Uint32
 	if roster := out[0].Body; len(roster) != 237 || !bytes.Equal(roster[19:22], []byte{14, 2, 0}) ||
-		roster[64] != 3 || roster[157] != 3 || u32(roster[136:]) != 0xffffffff || u32(roster[229:]) != 0xffffffff {
+		roster[64] != 3 || roster[157] != 3 || u32(roster[136:]) != 0 || u32(roster[229:]) != 0 {
 		t.Fatalf("wrong active roster %x", roster)
 	}
 	if hex.EncodeToString(out[1].Body) != "0200000000000000" || hex.EncodeToString(out[2].Body) != "0100000000093d00" ||

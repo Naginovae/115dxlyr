@@ -147,7 +147,7 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 				if m.roster.Request.Difficulty() != mode || len(m.course) == 0 || &m.course[0] != &snapshot.modes[id][mode][0] {
 					t.Fatalf("wrong course for %d/%s", id, mode)
 				}
-				if id == 14 && mode == "heroes" && (len(m.course) != 2 || m.course[0].ID != 400002242 || m.course[1].ID != 400002235 || m.course[0].MinimumFame != 60153) {
+				if id == 14 && mode == "heroes" && (len(m.course) != 5 || m.course[0].ID != 100004601 || m.course[4].ID != 400002235 || m.course[0].MinimumFame != 60153) {
 					t.Fatal("unexpected Diregie Nightmare route or entry requirement")
 				}
 				first, tickets := m.course[0], m.tickets()
@@ -234,8 +234,14 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 				}
 				now = m.readyAt
 				scene, packets, err := m.enterSolo(now, home, town, &role, &run)
-				if err != nil || scene == nil || len(packets) == 0 || m.roster.State != 2 {
+				if err != nil || scene == nil && id != 14 || len(packets) == 0 || m.roster.State != 2 {
 					t.Fatal("world", err)
+				}
+				if id == 14 {
+					assertDiregieWaiting(t, &m, &run, scene, packets)
+					if _, _, err = m.enterSolo(now.Add(time.Minute), home, town, &role, &run); err == nil {
+						t.Fatal("duplicate countdown triggered admission")
+					}
 				}
 				if id == 15 {
 					if _, err = scene.Handle(37, make([]byte, 16)); err != nil {
@@ -284,10 +290,20 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 					t.Fatal("wrong reward table")
 				}
 				weekly := id == 15 && mode == "single"
-				if weekly && total != 1 || !weekly && total != len(m.course) {
+				want := len(m.course)
+				if weekly {
+					want = 1
+				} else if id == 14 && (mode == "heroes" || mode == "hard") {
+					want = 3
+				}
+				if total != want {
 					t.Fatal("incorrect course length", total)
 				}
 				for index := 0; index < total; index++ {
+					if id == 14 {
+						assertDiregieWaiting(t, &m, &run, scene, packets)
+						scene = selectDiregieForTest(t, now.Add(time.Second), &m, &run, town, 2367, 0)
+					}
 					if run.stage != index || scene == nil {
 						t.Fatal("missing stage", index)
 					}

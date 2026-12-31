@@ -172,7 +172,10 @@ func (idx raidStartIndex) modernDifficulty(m raidDifficulty, normal []Dungeon, f
 	case m.raid == 14 && m.mode == "hard":
 		ids = []uint32{100004601, 100004602, 100004603, 100004600, 100004683}
 	case m.raid == 14 && m.mode == "heroes":
-		ids = []uint32{400002242, 400002235}
+		// 56.7.15 delezieraid.heroes.object.ctp: objects 102/103/104
+		// share the health of 300 (400002242). Only the former are fights.
+		// One of the three opens 100. Object 200 uses the Nightmare finale.
+		ids = []uint32{100004601, 100004602, 100004603, 100004600, 400002235}
 	case m.raid == 15 && m.mode == "hard":
 		// Begins in phase two. Both Lutariel slots use the same battlefield.
 		ids = []uint32{100005137, 100005138, 100005139, 100005140, 100005142, 100005143, 100005144, 100005149, 100005145, 100005153, 100005154, 100005155, 100005156, 100005157, 100005158}

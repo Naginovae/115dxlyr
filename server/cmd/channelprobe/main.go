@@ -3181,7 +3181,10 @@ func main() {
 							}
 							continue
 						}
-						if next == nil {
+						if next == nil && id == 14 && raid.atCamp {
+							clearSoloScene()
+							event(map[string]any{"kind": "diregie_board_ready", "role": selected.ID, "difficulty": difficulty, "stage": run.stage, "stages": len(run.stages)})
+						} else if next == nil {
 							activity.groupClear(raidKey, false, false, selected.Fame, uint32(id))
 							clearSoloScene()
 							event(map[string]any{"kind": "raid_settled", "difficulty": difficulty, "role": selected.ID, "raid": id})
@@ -3189,7 +3192,7 @@ func main() {
 							installRaidScene(next)
 							event(map[string]any{"kind": "raid_advanced", "difficulty": difficulty, "role": selected.ID, "raid": id, "stage": run.stage, "dungeon": next.Dungeon.ID, "map": next.Room.ID})
 						}
-						if !sendRaid(packets) || next == nil && !sendCNAlarm() {
+						if !sendRaid(packets) || next == nil && !raid.atCamp && !sendCNAlarm() {
 							return
 						}
 						continue
@@ -3230,6 +3233,14 @@ func main() {
 							if !sendRaid(raid.leave()) || send(0, 12, entryNotice(uint16(selected.ID), err)) != nil {
 								return
 							}
+							continue
+						}
+						if scene == nil && raid.rule.Raid == 14 && raid.atCamp {
+							clearSoloScene()
+							if !sendRaid(packets) {
+								return
+							}
+							event(map[string]any{"kind": "diregie_board_ready", "role": selected.ID, "difficulty": raid.roster.Request.Difficulty(), "stage": run.stage, "stages": len(run.stages)})
 							continue
 						}
 						installRaidScene(scene)
@@ -3995,6 +4006,28 @@ func main() {
 					}
 					if selected != nil && townSession != nil && frame.Kind == 1 && raids.enabled(c.Type) && course == nil && raid.rule.Raid == 0 && legion.handles(frame.ID) {
 						if !legionRequest(frame.ID, plain) {
+							return
+						}
+						continue
+					}
+					if selected != nil && townSession != nil && frame.Kind == 1 && raid.rule.Raid == 14 && raid.roster.State == 2 && frame.ID == 2369 {
+						// Party markers can point at a valid dungeon too. Acknowledge
+						// them at camp as well as in battle, without moving the actor.
+						if !sendRaid([]gamewire.RaidPacket{gamewire.DiregieMoveAck(frame.ID, true)}) {
+							return
+						}
+						continue
+					}
+					if selected != nil && townSession != nil && frame.Kind == 1 && raid.rule.Raid == 14 && (frame.ID == 2366 || frame.ID == 2367) {
+						next, packets, err := raid.diregieTravel(time.Now(), &run, townSession, tutorialSession, frame.ID, plain)
+						if err != nil {
+							event(map[string]any{"kind": "diregie_travel_rejected", "role": selected.ID, "command": frame.ID, "node": gamewire.DiregieNode(frame.ID, plain), "stage": run.stage, "length": len(plain), "error": err.Error()})
+							packets = []gamewire.RaidPacket{gamewire.DiregieMoveAck(frame.ID, false), {ID: 12, Body: entryNotice(uint16(selected.ID), err)}}
+						} else {
+							installRaidScene(next)
+							event(map[string]any{"kind": "diregie_entered", "role": selected.ID, "difficulty": raid.roster.Request.Difficulty(), "stage": run.stage, "node": raid.location, "command": frame.ID, "dungeon": next.Dungeon.ID, "map": next.Room.ID, "actors": len(next.Room.Monsters), "boss": next.Room.Monsters[0].Template})
+						}
+						if !sendRaid(packets) {
 							return
 						}
 						continue
@@ -7903,6 +7936,15 @@ func main() {
 						if !refreshWorn("worn_refreshed_after_dungeon_room_ready", map[string]any{"trigger": frame.ID, "map": tutorialSession.Room.ID}) {
 							return
 						}
+					}
+					if frame.Kind == 1 && frame.ID == 585 && raid.rule.Raid == 14 && raid.location != 0 && tutorialSession != nil && tutorialSession.Raid && tutorialSession.Active {
+						// The island loader requests the raid's map state after N30.
+						state := make([]byte, 16)
+						state[0], state[2] = 14, 148
+						if send(0, 102, state) != nil {
+							return
+						}
+						continue
 					}
 					if selected != nil && tutorialSession == nil && frame.Kind == 1 && frame.ID == 43 {
 						if send(1, 43, tutorial.PickupRefusal(21).Body) != nil {

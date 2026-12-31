@@ -68,8 +68,8 @@ func DiregieStartPackets(r RaidRoster, mode byte) ([]RaidPacket, error) {
 	}, nil
 }
 
-// DiregieWorldPackets initializes the selected single-member sequential
-// route. The caller installs its first combat room after the N583 clock.
+// DiregieWorldPackets finishes the countdown at the airship. Combat
+// requires a separate player selection on the published board.
 func DiregieWorldPackets(r RaidRoster, now time.Time) ([]RaidPacket, error) {
 	const seconds = 600
 	if now.Unix() < 0 || now.Unix() > 0x7fffffff-seconds {
@@ -85,8 +85,9 @@ func DiregieWorldPackets(r RaidRoster, now time.Time) ([]RaidPacket, error) {
 	}
 	mode := r.Request.Difficulty()
 	maxHP := r.Request.boardMaxHP()
-	if mode == "hard" {
-		values = [][2]uint32{{101, 1}, {diregiePhaseSymbol, 1}, {107, 0}, {diregieCoreHPSymbol, maxHP}, {111, 0}, {112, 100000}}
+	if mode == "hard" || mode == "heroes" {
+		values = [][2]uint32{{101, 1}, {diregiePhaseSymbol, 1}, {107, 0}, {diregieCoreHPSymbol, maxHP}, {111, 0}, {112, 100000},
+			{103, 0}, {104, 0}, {401, 0}, {212, 0}, {202, 208}, {203, 2080}, {233, 100}}
 	}
 	objects, islands, locations := diregieInitialBoard(mode, maxHP)
 	marker := make([]byte, 16)
@@ -98,8 +99,13 @@ func DiregieWorldPackets(r RaidRoster, now time.Time) ([]RaidPacket, error) {
 		{0, 2787, objects}, {0, 2788, islands}, {0, 2786, locations},
 		{0, 583, michaelaTimer(3, 0, uint32(now.Unix()), seconds)},
 	}
-	if mode == "hard" {
-		out = append(out, RaidPacket{0, 583, michaelaTimer(5001, 0, uint32(now.Unix()), 120)})
+	if mode == "hard" || mode == "heroes" {
+		// No previous party marker may select an island at startup.
+		reset := make([]byte, 24)
+		for i := 0; i < 20; i++ {
+			reset[i] = 0xff
+		}
+		out = append(out, RaidPacket{0, 2792, reset}, RaidPacket{0, 583, michaelaTimer(5001, 0, uint32(now.Unix()), 120)})
 	}
 	return out, nil
 }
@@ -120,20 +126,23 @@ func diregieInitialBoard(mode string, maxHP uint32) (objects, islands, locations
 	}
 	// The middle column of each 14-byte location is a u16, not a u32.
 	type span struct{ first, last, pad uint32 }
-	spans := [...]span{
+	spans := []span{
 		{0, 0, 0}, {2, 4, 1}, {14, 19, 1}, {26, 31, 1}, {41, 43, 1},
 		{45, 47, 0}, {48, 50, 1}, {53, 53, 0}, {57, 59, 0}, {60, 62, 1},
 		{64, 66, 0}, {69, 71, 0}, {72, 74, 1}, {75, 82, 0}, {84, 86, 1},
 		{88, 90, 0}, {92, 94, 0}, {96, 98, 1}, {101, 101, 0}, {104, 106, 0}, {108, 110, 1},
 	}
-	locations = make([]byte, 4, 960)
-	for _, s := range spans {
-		// The hard variant has a shared HP object and three final gates.
-		if mode == "hard" && s.first == 14 {
-			for node := uint32(5); node <= 8; node++ {
-				locations = appendDiregieLocation(locations, node, 0, owners[node])
-			}
+	if mode == "hard" || mode == "heroes" {
+		// 56.7.15 [LOCATION INFO] has 79 distinct entries in these two
+		// variants, including shared HP (8) and the three finale gates (5-7).
+		spans = []span{
+			{0, 0, 0}, {2, 8, 0}, {14, 19, 0}, {26, 31, 0}, {38, 38, 0}, {41, 50, 0},
+			{53, 53, 0}, {57, 62, 0}, {64, 66, 0}, {69, 82, 0}, {84, 86, 0},
+			{88, 90, 0}, {92, 94, 0}, {96, 98, 0}, {104, 106, 0}, {108, 116, 0},
 		}
+	}
+	locations = make([]byte, 4, 8+14*79)
+	for _, s := range spans {
 		for node := s.first; node <= s.last; node++ {
 			locations = appendDiregieLocation(locations, node, uint16(s.pad), owners[node])
 		}

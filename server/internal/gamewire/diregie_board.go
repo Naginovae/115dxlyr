@@ -5,9 +5,7 @@ import (
 	"time"
 )
 
-// Inferred from the native OpeningSymbolValues and variant defaults. The
-// scripts.db cache omits delezieraid.symbol.ctp. Keep these separate from
-// the verified object index and HP records in case a build remaps symbols.
+// 56.7.15 delezieraid.symbol.ctp.
 const (
 	diregiePhaseSymbol  = 102
 	diregieCoreHPSymbol = 108
@@ -30,7 +28,7 @@ func diregieSpawn(instance, index, node uint32, face int32, infections ...byte) 
 
 func diregieOpeningObjects(mode string) []diregieObject {
 	switch mode {
-	case "hard":
+	case "hard", "heroes":
 		core := diregieSpawn(11, 100, 77, -1)
 		core.locked = true
 		return []diregieObject{core, diregieSpawn(12, 102, 17, -1), diregieSpawn(13, 103, 93, -1),
@@ -41,10 +39,6 @@ func diregieOpeningObjects(mode string) []diregieObject {
 		return []diregieObject{boss, diregieSpawn(2, 2, 58, 109), diregieSpawn(3, 3, 93, 12),
 			diregieSpawn(4, 5, 15, 111), diregieSpawn(5, 6, 30, 13),
 			diregieSpawn(6, 8, 61, 113), diregieSpawn(7, 9, 97, 14)}
-	case "heroes":
-		// The solo heroes route goes straight from the first HP encounter
-		// to Last Supper. No side islands survive the transition.
-		return []diregieObject{diregieSpawn(1, 1, 77, -1)}
 	default:
 		return []diregieObject{diregieSpawn(1, 1, 77, -1), diregieSpawn(2, 2, 58, 109), diregieSpawn(3, 3, 93, 12)}
 	}
@@ -136,16 +130,16 @@ func diregieHardArrival(dungeon uint32, stage int, maxHP uint32) ([]RaidPacket, 
 	opening := diregieOpeningObjects("hard")
 	switch dungeon {
 	case 100004601, 100004602, 100004603:
-		if int(dungeon-100004601) == stage {
-			return nil, opening[stage+1].node
+		if stage == 0 {
+			return nil, opening[dungeon-100004601+1].node
 		}
 		return nil, 0
 	case 100004600:
-		if stage != 3 {
+		if stage != 1 {
 			return nil, 0
 		}
-	case 100004683:
-		if stage != 4 {
+	case 100004683, 400002235:
+		if stage != 2 {
 			return nil, 0
 		}
 	default:
@@ -157,6 +151,7 @@ func diregieHardArrival(dungeon uint32, stage int, maxHP uint32) ([]RaidPacket, 
 	var out []RaidPacket
 	if dungeon == 100004600 {
 		out = diregieChange(out, maxHP, opening[1:], true)
+		out = append(out, RaidPacket{0, 570, inaeSymbols([2]uint32{401, 1})})
 		out = append(out, RaidPacket{0, 583, michaelaTimer(5001, 0, 0, 0)})
 		out = diregieChange(out, maxHP, diregieHardWave(), false)
 	} else {
@@ -182,8 +177,8 @@ func diregieHardArrival(dungeon uint32, stage int, maxHP uint32) ([]RaidPacket, 
 }
 
 // The compact native opening snapshot exposes three objects. For the
-// sequential route, publish the remaining encounters as they are entered.
-// Single and match end at Salgeifer. Heroes has its own two-map route.
+// sequential route, publish the next encounter before its selection.
+// Single and match end at Salgeifer.
 func diregieArrival(mode string, dungeon uint32, stage int, maxHP uint32) ([]RaidPacket, uint32) {
 	first := diregieOpeningObjects("single")
 	if mode != "single" {
@@ -200,8 +195,6 @@ func diregieArrival(mode string, dungeon uint32, stage int, maxHP uint32) ([]Rai
 	hosdig := point{100004608, diregieSpawn(14, 105, 53, 99)}
 	salgeifer := point{100004609, first[0]}
 	switch mode {
-	case "heroes":
-		path = []point{{400002242, first[0]}, {400002235, diregieSpawn(11, 100, 77, -1)}}
 	case "single", "match":
 		path = append(path, hosdig, salgeifer)
 	case "normal":
@@ -223,36 +216,97 @@ func diregieArrival(mode string, dungeon uint32, stage int, maxHP uint32) ([]Rai
 	if stage > 0 {
 		out = diregieChange(out, maxHP, []diregieObject{path[stage-1].obj}, true)
 	}
-	if mode == "normal" && dungeon == hosdig.id || mode == "heroes" && stage == 1 {
+	if mode == "normal" && dungeon == hosdig.id {
 		out = append(out, RaidPacket{0, 570, inaeSymbols([2]uint32{diregiePhaseSymbol, 2}, [2]uint32{111, 0})})
 	}
 	target := path[stage].obj
 	return diregieChange(out, maxHP, []diregieObject{target}, false), target.node
 }
 
-// DiregieEnteredPackets projects an authoritative solo stage onto the board
-// after its room is installed. It never advances the run or grants rewards.
-func DiregieEnteredPackets(r RaidRoster, dungeon uint32, stage int, started time.Time) []RaidPacket {
-	if r.Request.Raid != 14 || r.Actor == 0 || r.Party > 3 || stage < 0 || started.Unix() < 0 || started.Unix() > 0x7fffffff {
-		return nil
+type DiregieTarget struct {
+	Node, Dungeon uint32
+}
+
+// DiregieStage publishes a change of objectives, never a movement. Node 8
+// owns the shared HP for the first three targets and is never selectable.
+func DiregieStage(r RaidRoster, dungeon uint32, stage int) ([]RaidPacket, []DiregieTarget) {
+	if r.Request.Raid != 14 || r.Actor == 0 || r.Party > 3 || stage < 0 {
+		return nil, nil
 	}
 	var out []RaidPacket
 	var node uint32
 	switch mode := r.Request.Difficulty(); mode {
-	case "hard":
+	case "hard", "heroes":
+		if mode == "hard" && dungeon == 400002235 || mode == "heroes" && dungeon == 100004683 {
+			return nil, nil
+		}
 		out, node = diregieHardArrival(dungeon, stage, r.Request.boardMaxHP())
-	case "normal", "match", "single", "heroes":
+		if node != 0 && stage == 0 {
+			var targets []DiregieTarget
+			for i, obj := range diregieOpeningObjects(mode)[1:4] {
+				targets = append(targets, DiregieTarget{obj.node, 100004601 + uint32(i)})
+			}
+			return out, targets
+		}
+		if node != 0 && stage == 2 {
+			return out, []DiregieTarget{{5, dungeon}, {6, dungeon}, {7, dungeon}, {77, dungeon}}
+		}
+	case "normal", "match", "single":
 		out, node = diregieArrival(mode, dungeon, stage, r.Request.boardMaxHP())
 	}
 	if node == 0 {
-		return nil
+		return nil, nil
 	}
+	return out, []DiregieTarget{{node, dungeon}}
+}
+
+// C2367 is the board selection, C2366 is the portal variant. The leading
+// byte is not the node. Never accept a raw dungeon ID as a destination.
+func DiregieNode(id uint16, p []byte) uint32 {
+	if !(id == 2367 && len(p) == 8 || id == 2366 && (len(p) == 8 || len(p) == 16)) {
+		return 0
+	}
+	node := binary.LittleEndian.Uint32(p[1:5])
+	if node >= 120 {
+		return 0
+	}
+	return node
+}
+
+func DiregieMoveAck(id uint16, ok bool) RaidPacket {
+	body := make([]byte, 8)
+	if ok {
+		body[0] = 1
+	}
+	return RaidPacket{1, id, body}
+}
+
+// Both N2781 and N2782 look up a roster member by actor, not party number.
+// Zero is the airship, both on departure and on a return to the board.
+func DiregieMovement(actor uint16, from, to uint32, now time.Time) []RaidPacket {
 	route := make([]byte, 32)
-	route[0] = 1
-	binary.LittleEndian.PutUint32(route[4:], node)
-	binary.LittleEndian.PutUint32(route[8:], node)
-	clock := binary.LittleEndian.AppendUint32(nil, 1)
-	clock = binary.LittleEndian.AppendUint32(clock, uint32(started.Unix()))
-	return append(out, RaidPacket{0, 570, inaeSymbols([2]uint32{152, 1})},
-		RaidPacket{0, 2781, route}, RaidPacket{0, 2782, clock})
+	binary.LittleEndian.PutUint32(route, uint32(actor))
+	binary.LittleEndian.PutUint32(route[4:], from)
+	binary.LittleEndian.PutUint32(route[8:], to)
+	clock := binary.LittleEndian.AppendUint32(nil, uint32(actor))
+	clock = binary.LittleEndian.AppendUint32(clock, uint32(now.Unix()))
+	active := uint32(0)
+	if to != 0 {
+		active = 1
+	}
+	return []RaidPacket{{0, 2781, route}, {0, 2782, clock}, {0, 570, inaeSymbols([2]uint32{152, active})}}
+}
+
+// The final arena attaches to object 100 at node 77. Restore its AI
+// deadline after the map load, including when a party retries that arena.
+func DiregieFinalSync(r RaidRoster, now time.Time) []RaidPacket {
+	core := diregieOpeningObjects("hard")[0]
+	hp := r.Request.boardMaxHP()
+	core.locked, core.ai, core.cureHP = false, 6, 3*uint64(hp)
+	marker := make([]byte, 16)
+	binary.LittleEndian.PutUint32(marker, core.instance)
+	binary.LittleEndian.PutUint32(marker[4:], 65)
+	binary.LittleEndian.PutUint32(marker[8:], uint32(now.Unix()+65))
+	out := diregieChange(nil, hp, []diregieObject{core}, false)
+	return []RaidPacket{out[0], out[1], {0, 2783, marker}, out[2]}
 }

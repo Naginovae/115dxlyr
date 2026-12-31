@@ -137,13 +137,18 @@ func (m *raidSession) enterSolo(now time.Time, home catalog.Dungeon, town *world
 	}
 	var out, room []gamewire.RaidPacket
 	var scene *tutorial.Session
+	stages := m.course
 	if m.rule.Raid == 15 {
 		scene, out, err = m.enter(now, home, role.ID, town.Position)
 	} else {
 		if !m.waitingArea(town.Position.Area) {
 			return nil, nil, entryDenied("角色已离开攻坚战等候区域。")
 		}
-		scene, room, err = m.scene(first, town.Position)
+		if m.rule.Raid == 14 {
+			stages, err = m.diregiePlan()
+		} else {
+			scene, room, err = m.scene(first, town.Position)
+		}
 		if err != nil {
 			return nil, nil, err
 		}
@@ -179,7 +184,11 @@ func (m *raidSession) enterSolo(now time.Time, home catalog.Dungeon, town *world
 	out = append(updates, out...)
 	if m.rule.Raid != 15 {
 		m.roster, m.readyAt, m.started = r, time.Time{}, now
-		s.stages = m.course
+		s.stages = stages
+		if m.rule.Raid == 14 {
+			m.atCamp, m.location = true, 0
+			return nil, append(out, diregiePrompt(r, 0, len(stages))), nil
+		}
 		out = append(out, room...)
 		out = append(out, s.arrival(m)...)
 		out = append(out, s.stagePacket())

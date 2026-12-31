@@ -75,8 +75,8 @@ func TestDiregieBoardHPScaling(t *testing.T) {
 		t.Fatal("opening board HP and core symbol out of sync")
 	}
 	for range 2 {
-		p := DiregieEnteredPackets(r, 100004683, 4, now)
-		hp, sym := p[len(p)-4], p[len(p)-7]
+		p, _ := DiregieStage(r, 100004683, 2)
+		hp, sym := p[len(p)-1], p[len(p)-4]
 		if hp.ID != 2788 || u64(hp.Body[8:]) != 25000 || u64(hp.Body[16:]) != 75000 ||
 			sym.ID != 570 || u32(sym.Body[13:]) != 100000 {
 			t.Fatal("core failed to preserve scaled base and heal on re-entry")

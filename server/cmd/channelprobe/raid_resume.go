@@ -82,6 +82,13 @@ func (m *raidSession) retreatSolo(current *tutorial.Session, town *world.Session
 	default:
 		return nil, entryDenied("无效的攻坚战撤退请求。")
 	}
+	if m.rule.Raid == 14 {
+		packets, err := m.diregieReturn(time.Now(), s, town, current, false, id == 42)
+		if err != nil {
+			return nil, err
+		}
+		return append(out, packets...), nil
+	}
 	r := m.roster
 	r.State, r.Phase, r.Area = 0, -1, uint16(town.Position.Area)
 	status, err := soloRosterState(r)
