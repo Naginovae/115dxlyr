@@ -9,5 +9,7 @@ func openPage(string) error {
 }
 func showError(string) {}
 
+func chooseServerFolder() (string, error) { return "", errNoLauncher }
+
 func localServerRunning(string) (bool, error) { return false, nil }
 func matchesDesktopProcess(int, string) bool  { return false }

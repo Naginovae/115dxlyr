@@ -1,11 +1,51 @@
 package main
 
 import (
-	"golang.org/x/sys/windows"
+	"errors"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"unsafe"
+
+	"golang.org/x/sys/windows"
 )
+
+// SHBrowseForFolder's editable dialog needs an STA for its whole lifetime.
+func chooseServerFolder() (string, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := windows.CoInitializeEx(0, windows.COINIT_APARTMENTTHREADED); err != nil && err != windows.Errno(1) { // S_FALSE
+		return "", err
+	}
+	defer windows.CoUninitialize()
+	shell := windows.NewLazySystemDLL("shell32.dll")
+	browse := shell.NewProc("SHBrowseForFolderW")
+	getPath := shell.NewProc("SHGetPathFromIDListEx")
+	title, _ := windows.UTF16PtrFromString("选择服务端根目录（包含史诗之路启动器.exe、launcher、server）")
+	var display [windows.MAX_PATH]uint16
+	info := struct {
+		owner, root        uintptr
+		displayName, title *uint16
+		flags              uint32
+		callback, param    uintptr
+		image              int32
+	}{
+		displayName: &display[0], title: title,
+		flags: 0x0001 | 0x0010 | 0x0040 | 0x0200, // file system, edit box, new UI, no new folder
+	}
+	pidl, _, _ := browse.Call(uintptr(unsafe.Pointer(&info)))
+	if pidl == 0 {
+		return "", errSelectionCanceled
+	}
+	// Keep the returned PIDL opaque until it is freed by the shell allocator.
+	defer windows.NewLazySystemDLL("ole32.dll").NewProc("CoTaskMemFree").Call(pidl)
+	path := make([]uint16, 32768)
+	ok, _, _ := getPath.Call(pidl, uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)), 0)
+	if ok == 0 {
+		return "", errors.New("无法读取所选目录，请将服务端根文件夹直接拖到 GM 程序上")
+	}
+	return windows.UTF16ToString(path), nil
+}
 
 func openPage(u string) error {
 	p, err := windows.UTF16PtrFromString(u)

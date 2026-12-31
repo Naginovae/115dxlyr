@@ -48,7 +48,20 @@ func main() {
 	flag.StringVar(&cfg.ExpectedSave, "expect-save", "", "refuse to open a different save from the signed-in desktop profile")
 	flag.BoolVar(&cfg.Open, "open", len(os.Args) == 1, "open management UI in the system browser")
 	flag.Parse()
+	// Explorer supplies the folder as one positional argument on drag and drop.
+	if flag.NArg() == 1 {
+		cfg.AutoRoot = flag.Arg(0)
+		if len(os.Args) == 2 {
+			cfg.Open = true
+		}
+	} else if flag.NArg() > 1 {
+		showError("一次只能选择一个服务端文件夹。")
+		return
+	}
 	if err := run(cfg, launcher); err != nil {
+		if errors.Is(err, errSelectionCanceled) {
+			return
+		}
 		fmt.Fprintln(os.Stderr, err)
 		if cfg.Open {
 			showError(err.Error())
@@ -64,17 +77,16 @@ func resolve(base, p string) string {
 	return filepath.Join(base, p)
 }
 func (c *settings) configure(launcher string) error {
-	if launcher == "" && c.Database == "" && c.Index == "" && c.Catalog == "" {
+	auto := launcher == "" && c.Database == "" && c.Index == "" && c.Catalog == ""
+	if c.AutoRoot != "" && !auto {
+		return errors.New("服务端文件夹不能与手动配置路径同时指定")
+	}
+	if auto {
 		exe, err := os.Executable()
 		if err != nil {
 			return err
 		}
-		root := filepath.Dir(exe)
-		if filepath.Base(root) == "bin" {
-			root = filepath.Dir(filepath.Dir(root))
-		}
-		c.AutoRoot = root
-		launcher, err = localLauncher(root, localServerRunning)
+		c.AutoRoot, launcher, err = c.discoverLauncher(filepath.Dir(exe), localServerRunning, chooseServerFolder)
 		if err != nil {
 			return err
 		}
@@ -171,6 +183,12 @@ func (c *settings) configure(launcher string) error {
 	}
 	for _, p := range []string{c.Database, c.Index} {
 		fi, e := os.Stat(p)
+		if os.IsNotExist(e) && c.AutoRoot != "" {
+			if p == c.Database {
+				return fmt.Errorf("所选服务端还没有当前账号的存档。请先用该目录的启动器登录，启动服务端并创建角色。\n%s", c.AutoRoot)
+			}
+			return fmt.Errorf("未找到物品索引，请检查所选服务端的资料是否完整。\n%s", p)
+		}
 		if e != nil {
 			return e
 		}
@@ -256,7 +274,7 @@ func run(c settings, launcher string) error {
 		if c.Open {
 			if raw, e := os.ReadFile(runFile); e == nil {
 				var prev session
-				if json.Unmarshal(raw, &prev) == nil && prev.Database == c.Database && prev.Index == c.Index {
+				if json.Unmarshal(raw, &prev) == nil && prev.PID > 0 && strings.EqualFold(filepath.Clean(prev.Database), c.Database) && strings.EqualFold(filepath.Clean(prev.Index), c.Index) {
 					prefix := "http://" + c.Addr + "/#"
 					token, ok := strings.CutPrefix(prev.URL, prefix)
 					if _, e = hex.DecodeString(token); ok && e == nil && len(token) == 64 {
@@ -265,7 +283,7 @@ func run(c settings, launcher string) error {
 				}
 			}
 		}
-		return fmt.Errorf("GM 端口不可用 (%w)", err)
+		return fmt.Errorf("GM 端口不可用。若有其他存档的 GM 正在运行，请先在原页面点击「关闭 GM 工具」再重试。\n%w", err)
 	}
 	defer ln.Close()
 	db, err := sql.Open("sqlite", sqlitePath(c.Index, "ro"))

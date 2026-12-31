@@ -2,12 +2,62 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 )
+
+var errSelectionCanceled = errors.New("已取消选择服务端")
+var errNoLauncher = errors.New("未找到启动器配置，请选择包含「史诗之路启动器.exe」、launcher 和 server 的服务端根目录")
+
+// Keep AutoRoot bound to the selected installation. Passing an explicit
+// -launcher instead would bypass profile selection and account switch checks.
+func (c settings) discoverLauncher(dir string, running func(string) (bool, error), pick func() (string, error)) (string, string, error) {
+	if c.AutoRoot == "" {
+		if strings.EqualFold(filepath.Base(dir), "bin") && strings.EqualFold(filepath.Base(filepath.Dir(dir)), "server") {
+			dir = filepath.Dir(filepath.Dir(dir))
+		}
+		file, err := localLauncher(dir, running)
+		if !errors.Is(err, errNoLauncher) || c.ExpectedSave != "" {
+			return dir, file, err
+		}
+		// A loose copy in e.g. 修复包 can follow its running parent, but
+		// never guess among offline installations or sibling directories.
+		parent := filepath.Dir(dir)
+		if _, e := os.Stat(filepath.Join(parent, "launcher", "configs", "launcher-cn567-local.json")); e == nil {
+			if active, _ := running(filepath.Join(parent, "server", "bin", "channelprobe-v5-cn567.exe")); active {
+				c.AutoRoot = parent
+			}
+		}
+		if c.AutoRoot == "" {
+			if !c.Open {
+				return "", "", errNoLauncher
+			}
+			c.AutoRoot, err = pick()
+			if err != nil {
+				return "", "", err
+			}
+			if c.AutoRoot == "" {
+				return "", "", errSelectionCanceled
+			}
+		}
+	}
+	root, err := filepath.Abs(c.AutoRoot)
+	if err != nil {
+		return "", "", err
+	}
+	file, err := localLauncher(root, running)
+	if err != nil {
+		return "", "", err
+	}
+	if !strings.EqualFold(filepath.Base(file), "launcher-cn567-local.json") {
+		return "", "", fmt.Errorf("所选服务端未使用 56.7.15 配置。请确认目录正确，并用该目录的新版启动器启动服务端。\n%s", root)
+	}
+	return root, file, nil
+}
 
 // Only the built-in desktop profile may override the base save. Explicit
 // launcher files (and the legacy game) retain their original paths.
@@ -82,6 +132,11 @@ func localLauncher(root string, running func(string) (bool, error)) (string, err
 	legacy := filepath.Join(dir, "launcher.json")
 	current := filepath.Join(dir, "launcher-cn567-local.json")
 	if _, err := os.Stat(current); os.IsNotExist(err) {
+		if _, e := os.Stat(legacy); os.IsNotExist(e) {
+			return "", fmt.Errorf("%w。\n%s", errNoLauncher, root)
+		} else if e != nil {
+			return "", e
+		}
 		return legacy, nil
 	} else if err != nil {
 		return "", err
