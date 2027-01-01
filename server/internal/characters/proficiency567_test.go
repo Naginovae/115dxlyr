@@ -123,7 +123,7 @@ func TestProficiency567LegacyReadAndPromotion(t *testing.T) {
 	check(e)
 	state, e := s.Proficiency567(ctx, a.ID, rules)
 	check(e)
-	if state != (catalog.ProficiencyState567{2, 5}) {
+	if state != (catalog.ProficiencyState567{Level: 2, Experience: 5}) {
 		t.Fatal("legacy state lost")
 	}
 	var exists bool
@@ -141,7 +141,7 @@ func TestProficiency567LegacyReadAndPromotion(t *testing.T) {
 	}
 	result, e := s.UseProficiency567(ctx, a.ID, "promotion", req, rules, resolve)
 	check(e)
-	if result.State != (catalog.ProficiencyState567{3, 5}) {
+	if result.State != (catalog.ProficiencyState567{Level: 3, Experience: 5}) {
 		t.Fatal("legacy progress not promoted")
 	}
 	var oldLv, oldXP int

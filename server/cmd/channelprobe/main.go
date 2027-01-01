@@ -31,6 +31,48 @@ import (
 // Server-wide local item policy. Set once before starting any sessions.
 var permanentItems bool
 
+// The client rebuilds these lists even on a same-role re-entry. Keep their
+// delivery cache scoped to one selection, not to the lifetime of the socket.
+type entryInventorySyncCN struct {
+	materialRole  int64
+	balances      characters.MaterialBalancesCN
+	shardRole     int64
+	shards        [12]uint32
+	nextShardPoll time.Time
+}
+
+func (s *entryInventorySyncCN) sendMaterials(role int64, balances characters.MaterialBalancesCN, write func(byte, uint16, []byte) error) error {
+	if s.materialRole == role && s.balances == balances {
+		return nil
+	}
+	if err := write(0, 13, gamewire.SharedMaterialListCN(balances)); err != nil {
+		return err
+	}
+	s.materialRole, s.balances = role, balances
+	return nil
+}
+
+// The shard counter is independent of opt-in native materials. Rate limit
+// before reading the store, even if the previous read failed.
+func (s *entryInventorySyncCN) readShardsDue(now time.Time, force bool) bool {
+	if !force && now.Before(s.nextShardPoll) {
+		return false
+	}
+	s.nextShardPoll = now.Add(time.Second)
+	return true
+}
+
+func (s *entryInventorySyncCN) sendShards(role int64, counts [12]uint32, write func(byte, uint16, []byte) error) (bool, error) {
+	if s.shardRole == role && s.shards == counts {
+		return false, nil
+	}
+	if err := write(0, 2836, gamewire.StarShardSnapshot567(counts)); err != nil {
+		return false, err
+	}
+	s.shardRole, s.shards = role, counts
+	return true, nil
+}
+
 func main() {
 	// The desktop launcher passes all server options as flag/value pairs.
 	sortLock567 := flag.String("sort-lock-567", "false", "experimental old C705/C706 sort-lock byte96; default disabled")
@@ -1720,7 +1762,17 @@ func main() {
 	if *accountVaultOpt != "false" && *accountVaultOpt != "true" || *accountVaultOpt == "true" && !login567 {
 		panic("account vault compatibility requires 56.7.15")
 	}
-	if *accountVaultOpt == "true" {
+	useNativeVault, vaultModeErr := store.ResolveAccountVault567(context.Background(), *accountVaultOpt == "true")
+	if vaultModeErr != nil {
+		panic(vaultModeErr)
+	}
+	if !useNativeVault && *accountVaultOpt == "true" {
+		fmt.Fprintln(os.Stderr, "existing Go account vault retained; native vault import skipped")
+	}
+	if useNativeVault {
+		if !login567 {
+			panic("existing native account vault requires 56.7.15")
+		}
 		if pvfArchive == nil {
 			panic("account vault requires matching PVF")
 		}
@@ -2775,8 +2827,7 @@ func main() {
 						event(map[string]any{"kind": "oath_clear_credited", "source": source, "source_type": sourceType, "xp": xp})
 					}
 				}
-				var cnMaterialRole int64
-				var materialBalances characters.MaterialBalancesCN
+				var entryInventory entryInventorySyncCN
 				refreshMaterials := func() error {
 					if !cn56 || selected == nil {
 						return nil
@@ -2803,14 +2854,7 @@ func main() {
 					if err != nil {
 						return err
 					}
-					if selected.ID == cnMaterialRole && balances == materialBalances {
-						return nil
-					}
-					if err = writePacket(0, 13, gamewire.SharedMaterialListCN(balances)); err != nil {
-						return err
-					}
-					cnMaterialRole, materialBalances = selected.ID, balances
-					return nil
+					return entryInventory.sendMaterials(selected.ID, balances, writePacket)
 				}
 				send := func(kind byte, id uint16, payload []byte) error {
 					if sharedMaterialActive && selected != nil && kind == 0 && id == 14 {
@@ -3785,10 +3829,8 @@ func main() {
 				// 因为客户端在这两个应答的处理里会立刻整窗重建格位;通知晚到的话,
 				// 格位图标会被随后的局部刷新补上,但"(0/1)"这类计数会定格在重建时
 				// 的旧值(2026-09-16 实测:格位有了、计数仍是 0/1)。
-				var starShardRole int64
-				var starShardLast [12]uint32
 				syncStarShards567 := func(reason string) bool {
-					if !login567 || selected == nil {
+					if !login567 || selected == nil || !entryInventory.readShardsDue(time.Now(), reason != "town_poll") {
 						return true
 					}
 					counts, err := store.StarShardCounts567(context.Background(), selected.ID)
@@ -3796,15 +3838,13 @@ func main() {
 						event(map[string]any{"kind": "star_shard_sync_error", "error": err.Error()})
 						return true
 					}
-					if starShardRole == selected.ID && counts == starShardLast {
-						return true
-					}
-					if send(0, 2836, gamewire.StarShardSnapshot567(counts)) != nil {
+					sent, err := entryInventory.sendShards(selected.ID, counts, send)
+					if err != nil {
 						return false
 					}
-					starShardRole = selected.ID
-					starShardLast = counts
-					event(map[string]any{"kind": "star_shard_sync_567", "role": selected.ID, "reason": reason, "counts": counts})
+					if sent {
+						event(map[string]any{"kind": "star_shard_sync_567", "role": selected.ID, "reason": reason, "counts": counts})
+					}
 					return true
 				}
 				adventureNotify := func(reason string) bool {
@@ -4498,6 +4538,7 @@ func main() {
 					npcFavorLoginOwner = 0
 					aiLoginOwner = 0
 					materialRole = 0 // same-role re-entry also rebuilds the client inventory
+					entryInventory = entryInventorySyncCN{}
 					loadConquestPanel(r, time.Now())
 					seonSent = 0
 					artifactSession = artifactSession567{}
@@ -5912,7 +5953,7 @@ func main() {
 							event(map[string]any{"kind": "workshop567_common_error", "error": e.Error()})
 						}
 					}
-					if login567 && selected != nil && townSession != nil && len(deferredBirth) == 0 && (materialRole != selected.ID || time.Since(materialPoll) >= time.Second) {
+					if login567 && selected != nil && townSession != nil && len(deferredBirth) == 0 {
 						if !syncStarShards567("town_poll") {
 							return
 						}

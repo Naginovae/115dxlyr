@@ -1030,7 +1030,7 @@ func TestWorldBossNativeSceneMode567(t *testing.T) {
 	if len(sel) != 45 || sel[0] != 0 || sel[1] != 0 || sel[2] != 0 || len(info) != 49 || binary.LittleEndian.Uint32(info) != dungeon {
 		t.Fatal("actual stage64 pre-fix selection differs", sel, info)
 	}
-	ps := []gamewire.RaidPacket{{0, 27, sel}, {0, 28, info}}
+	ps := []gamewire.RaidPacket{{Kind: 0, ID: 27, Body: sel}, {Kind: 0, ID: 28, Body: info}}
 	if e = worldBossSceneEntry567(ps, wb, dungeon); e != nil {
 		t.Fatal(e)
 	}
@@ -1038,14 +1038,14 @@ func TestWorldBossNativeSceneMode567(t *testing.T) {
 	if sel[0] != 0 || !bytes.Equal(sel[1:], ps[0].Body[1:]) || !bytes.Equal(info, ps[1].Body) {
 		t.Fatal("unexpected mutation of stage64 actual scene fields")
 	}
-	bad := []gamewire.RaidPacket{{0, 27, sel}, {0, 28, info}}
+	bad := []gamewire.RaidPacket{{Kind: 0, ID: 27, Body: sel}, {Kind: 0, ID: 28, Body: info}}
 	if e = worldBossSceneEntry567(bad, wb, 100004531); e == nil || bad[0].Body[0] != 0 {
 		t.Fatal("foreign dungeon changed")
 	}
-	if e = worldBossSceneEntry567([]gamewire.RaidPacket{{0, 28, info}, {0, 27, sel}}, wb, dungeon); e == nil {
+	if e = worldBossSceneEntry567([]gamewire.RaidPacket{{Kind: 0, ID: 28, Body: info}, {Kind: 0, ID: 27, Body: sel}}, wb, dungeon); e == nil {
 		t.Fatal("wrong scene ordering accepted")
 	}
-	if e = worldBossSceneEntry567([]gamewire.RaidPacket{{0, 27, sel}, {0, 27, sel}, {0, 28, info}}, wb, dungeon); e == nil {
+	if e = worldBossSceneEntry567([]gamewire.RaidPacket{{Kind: 0, ID: 27, Body: sel}, {Kind: 0, ID: 27, Body: sel}, {Kind: 0, ID: 28, Body: info}}, wb, dungeon); e == nil {
 		t.Fatal("duplicate selection accepted")
 	}
 }

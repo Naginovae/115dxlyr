@@ -27,6 +27,62 @@ func (s *Store) ConfigureMigratedVaultCN(rules *catalog.AccountVaultRules, looku
 	s.nativeVaultRules, s.nativeVaultLookup = rules, lookup
 }
 
+// v12 and imported saves used the same name for incompatible tables. The
+// original row id is the negative owner of equipment, growth and stack rows.
+// Rename the v12 table in place. Re-inserting rows would reassign owners.
+func preserveVaultOwnersCN(ctx context.Context, q vaultQuerier) error {
+	var columns string
+	if err := q.QueryRowContext(ctx, `SELECT coalesce(group_concat(name,','),'') FROM
+		(SELECT name FROM pragma_table_info('account_vaults') ORDER BY cid)`).Scan(&columns); err != nil {
+		return err
+	}
+	switch columns {
+	case "", "account,slots,legacy_slots,gold":
+		return nil
+	case "id,account,slots,gold":
+		// ALTER refuses to overwrite an existing ledger. Never infer which
+		// negative owner a stack belongs to if both tables already exist.
+		if _, err := q.ExecContext(ctx, "ALTER TABLE account_vaults RENAME TO cn_account_vaults"); err != nil {
+			return fmt.Errorf("cannot preserve v12 account vault owners: %w", err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown account_vaults schema %q", columns)
+	}
+}
+
+// ResolveAccountVault567 binds the handler to the existing save. The optional
+// importer is for native ledgers, not a second vault for an existing Go account.
+func (s *Store) ResolveAccountVault567(ctx context.Context, requested bool) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	if err = preserveVaultOwnersCN(ctx, tx); err != nil {
+		return false, err
+	}
+	var cn, native bool
+	for _, table := range []struct {
+		name string
+		used *bool
+	}{{"cn_account_vaults", &cn}, {"account_vaults", &native}} {
+		var exists bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)", table.name).Scan(&exists); err != nil {
+			return false, err
+		}
+		if exists {
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+table.name+")").Scan(table.used); err != nil {
+				return false, err
+			}
+		}
+	}
+	if cn && native {
+		return false, fmt.Errorf("both Go and imported account vault ledgers contain records; refusing to select one")
+	}
+	return native || requested && !cn, tx.Commit()
+}
+
 type VaultPage struct {
 	Space    byte
 	Capacity uint16

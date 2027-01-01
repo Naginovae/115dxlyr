@@ -60,6 +60,9 @@ type vaultQuerier interface {
 // 这样物品 id 与 item_random_options 的关联不会因为"挪进金库"而丢失;
 // 个人一库和账号库的堆叠物以正负不同的归属编号区分，二库单独存放。
 func (s *Store) ensureVaultTables(ctx context.Context, q vaultQuerier) error {
+	if err := preserveVaultOwnersCN(ctx, q); err != nil {
+		return err
+	}
 	for _, stmt := range []string{
 		`CREATE TABLE IF NOT EXISTS second_vaults(character_id INTEGER PRIMARY KEY,slots INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS second_vault_stackables(character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(character_id,slot))`,

@@ -18,11 +18,11 @@ type avatarQuery interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 }
 
-// Resolve the immutable imported links first, then role-scoped mutable
-// overrides. Zero is a tombstone: clearing an appearance never resurrects it.
+// Native v12 choices take precedence over imported defaults. New role-scoped
+// overrides come last, including zero tombstones that clear either old source.
 func avatarRelations(ctx context.Context, q avatarQuery, role int64) (map[int64]int64, error) {
 	links := make(map[int64]int64)
-	check, e := q.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('legacy_character_item_appearance','legacy_character_item','avatar_appearance_overrides')")
+	check, e := q.QueryContext(ctx, "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('legacy_character_item_appearance','legacy_character_item','avatar_looks','avatar_appearance_overrides')")
 	if e != nil {
 		return nil, e
 	}
@@ -61,6 +61,16 @@ func avatarRelations(ctx context.Context, q avatarQuery, role int64) (map[int64]
 	}
 	if tables["legacy_character_item_appearance"] && tables["legacy_character_item"] {
 		if e = read(`SELECT a.base_instance,a.look_instance FROM legacy_character_item_appearance a JOIN legacy_character_item b ON b.instance_id=a.base_instance JOIN legacy_character_item l ON l.instance_id=a.look_instance WHERE b.character_id=? AND l.character_id=?`, role, role); e != nil {
+			return nil, e
+		}
+	}
+	if tables["avatar_looks"] {
+		// v12 stored only instance IDs. Validate both current owners and
+		// positions before using the link for a preview or a swap.
+		if e = read(`SELECT a.clone_id,a.look_id FROM avatar_looks a
+			JOIN items b ON b.id=a.clone_id AND b.space=3 AND b.slot BETWEEN 0 AND 11
+			JOIN items l ON l.id=a.look_id AND l.space=1 AND l.slot BETWEEN 0 AND 639
+			WHERE b.character_id=? AND l.character_id=?`, role, role); e != nil {
 			return nil, e
 		}
 	}

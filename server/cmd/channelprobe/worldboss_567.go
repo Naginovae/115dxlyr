@@ -120,7 +120,7 @@ func (s *conquestSession) replayWorldBossExitPoll(now time.Time, c conquestClien
 		return nil, false
 	}
 	r.pollReplayed = true
-	return []gamewire.RaidPacket{{0, 2763, bytes.Clone(r.gauge)}}, true
+	return []gamewire.RaidPacket{{Kind: 0, ID: 2763, Body: bytes.Clone(r.gauge)}}, true
 }
 
 // Stage64 sends C2350 only after processing the failed phase/result and the
@@ -182,11 +182,11 @@ func (s *conquestSession) worldBossView(now time.Time, c conquestClient, town bo
 			v.Challenge = min(uint64(math.MaxInt64), v.Challenge+s.worldBossRun.Damage)
 		}
 	}
-	out := []gamewire.RaidPacket{{0, 2762, gamewire.WorldBossMode(mode)}, {0, 2763, gamewire.WorldBossGauge(uint32(rotation), v.Normal, uint32(rotation), v.Challenge)}}
+	out := []gamewire.RaidPacket{{Kind: 0, ID: 2762, Body: gamewire.WorldBossMode(mode)}, {Kind: 0, ID: 2763, Body: gamewire.WorldBossGauge(uint32(rotation), v.Normal, uint32(rotation), v.Challenge)}}
 	if town {
-		out = append(out, gamewire.RaidPacket{0, 2767, gamewire.WorldBossTownInfo(mode, v.NormalHealthResolved, v.ChallengeHealthResolved)})
+		out = append(out, gamewire.RaidPacket{Kind: 0, ID: 2767, Body: gamewire.WorldBossTownInfo(mode, v.NormalHealthResolved, v.ChallengeHealthResolved)})
 	}
-	return append(out, gamewire.RaidPacket{0, 2768, gamewire.WorldBossRecord(mode, v.Best, v.Total, v.Score, v.Rank, v.Population, v.PendingRecord, v.PendingRankAward)}), nil
+	return append(out, gamewire.RaidPacket{Kind: 0, ID: 2768, Body: gamewire.WorldBossRecord(mode, v.Best, v.Total, v.Score, v.Rank, v.Population, v.PendingRecord, v.PendingRankAward)}), nil
 }
 func (s *conquestSession) worldBossCommand(now time.Time, c conquestClient, id uint16, p []byte) ([]gamewire.RaidPacket, error) {
 	switch id {
@@ -210,7 +210,7 @@ func (s *conquestSession) worldBossCommand(now time.Time, c conquestClient, id u
 		if err != nil {
 			return nil, err
 		}
-		return append(out, gamewire.RaidPacket{1, 2353, []byte{1}}), nil
+		return append(out, gamewire.RaidPacket{Kind: 1, ID: 2353, Body: []byte{1}}), nil
 	case 2350, 2351:
 		if id == 2351 {
 			if out, ok := s.replayWorldBossExitPoll(now, c, p); ok {
@@ -317,7 +317,7 @@ func (s *conquestSession) worldBossWipeState567(now time.Time, c conquestClient,
 	elapsed := max(0, now.Sub(s.worldBossRun.Ready)/time.Second)
 	s.view.TimeMS = uint32(elapsed) * 1000
 	s.view.CoinsUsed = s.coinsBefore + uint32(s.scene.RaidCoinsUsed())
-	return []gamewire.RaidPacket{{0, 2764, gamewire.WorldBossState(5, 2, int64(elapsed), s.view.CoinsUsed)}}
+	return []gamewire.RaidPacket{{Kind: 0, ID: 2764, Body: gamewire.WorldBossState(5, 2, int64(elapsed), s.view.CoinsUsed)}}
 }
 
 func (s *conquestSession) endWorldBossContribution(now time.Time, c conquestClient, cmd uint16) ([]gamewire.RaidPacket, error) {
@@ -342,7 +342,7 @@ func (s *conquestSession) endWorldBossContribution(now time.Time, c conquestClie
 	if e != nil {
 		return nil, e
 	}
-	out := append([]gamewire.RaidPacket{{0, 2766, gamewire.WorldBossResult(run.Damage, run.Dungeon, elapsed)}}, views[1:]...)
+	out := append([]gamewire.RaidPacket{{Kind: 0, ID: 2766, Body: gamewire.WorldBossResult(run.Damage, run.Dungeon, elapsed)}}, views[1:]...)
 	left, e := s.leaveWorldBoss(now, c, cmd)
 	if e != nil {
 		return nil, e
@@ -403,7 +403,7 @@ func (s *conquestSession) finishWorldBoss(now time.Time, c conquestClient, score
 	if err != nil {
 		return nil, err
 	}
-	s.result = append([]gamewire.RaidPacket{{0, 2766, gamewire.WorldBossResult(run.Damage, run.Dungeon, elapsed)}}, views[1:]...)
+	s.result = append([]gamewire.RaidPacket{{Kind: 0, ID: 2766, Body: gamewire.WorldBossResult(run.Damage, run.Dungeon, elapsed)}}, views[1:]...)
 	return s.withBoard(now, s.result...)
 }
 func openWorldBossPrize(r *catalog.WorldBossRule, store *characters.Store, role int64, slot uint16, template, count uint32) (characters.Item, []characters.BoosterGranted, error) {

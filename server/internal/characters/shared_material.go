@@ -90,6 +90,44 @@ func sharedMaterialDelta(ctx context.Context, tx *sql.Tx, role int64, template u
 	return row, true, e
 }
 
+// Moving to the native ledger hides all v12 balances for this account in
+// carried_stacks_cn. Transfer them in the same transaction as ownership.
+// A legacy import can describe the same balance. Never sum two snapshots.
+func moveV12SharedMaterials(ctx context.Context, tx *sql.Tx, account string) error {
+	rows, err := tx.QueryContext(ctx, `SELECT v.template,v.quantity,n.quantity
+		FROM account_materials_cn v LEFT JOIN account_material_native n
+		ON n.account=v.account AND n.template=v.template WHERE v.account=?`, account)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	seen := false
+	for rows.Next() {
+		var id, qty uint32
+		var native sql.NullInt64
+		if err := rows.Scan(&id, &qty, &native); err != nil {
+			return err
+		}
+		if _, ok := catalog.SharedMaterialSlot(id); !ok || qty > math.MaxInt32 {
+			return fmt.Errorf("unsupported v12 material balance for %d", id)
+		}
+		if native.Valid && native.Int64 != int64(qty) {
+			return fmt.Errorf("conflicting shared material balances for %d, keeping both ledgers unchanged", id)
+		}
+		seen = true
+	}
+	if err := rows.Err(); err != nil || !seen {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO account_material_native(account,template,quantity)
+		SELECT account,template,quantity FROM account_materials_cn WHERE account=?
+		ON CONFLICT(account,template) DO NOTHING`, account); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, "DELETE FROM account_materials_cn WHERE account=?", account)
+	return err
+}
+
 // Restore only the one old account ledger, not per-character copies.
 // Historical grant keys are imported solely as duplicate receipts. Any new
 // native carried stack is normalized once in the same transaction.
@@ -193,6 +231,9 @@ func (s *Store) RestoreSharedMaterials(ctx context.Context, role int64, lookup f
 				}
 			}
 		}
+	}
+	if e = moveV12SharedMaterials(ctx, tx, account); e != nil {
+		return e
 	}
 	for _, id := range catalog.SharedMaterialIDs {
 		// Current migrated bag did not contain these 17 IDs; future grants left
