@@ -63,7 +63,7 @@ func (l *legionSession) handles(id uint16) bool {
 	case 42, 72:
 		return l.inScene || l.retryPending
 	case 2062:
-		return l.inScene || l.paid && l.step == legionReady && l.view.Phase > 0
+		return l.inScene || l.awaitingApocalypseGate() || l.paid && l.step == legionReady && l.view.Phase > 0
 	case 2059, 1646:
 		return l.inScene
 	}
@@ -138,16 +138,20 @@ func (l *legionSession) handle(now time.Time, all map[uint16]catalog.LegionSolo,
 				return l.showResult()
 			}
 			if l.awaitingApocalypseGate() {
-				return l.crossApocalypseGate(now, rule, ops, false)
+				// A genuine shortcut choice belongs to the player; never auto-pick.
+				return nil, nil
 			}
 			return l.advance(rule, ops)
 		case legionReady:
-			if l.inScene && l.view.Phase > 0 && l.content >= 104 && l.content != 106 {
+			if l.inScene && l.view.Phase > 0 && l.content >= 104 && l.content != 106 && !(l.content == 107 && l.view.Phase == 1) {
 				return l.enter(now, rule, ops, false)
 			}
 		case legionMovie:
 			return l.showResult()
 		case legionFighting:
+			if l.content == 107 && l.view.Phase == 1 && apocalypseRouteSupported567(rule) {
+				apocalypseLatchClosed567(&l.view, now.Sub(l.enteredAt))
+			}
 			return l.returnToCamp(rule, ops, gamewire.RaidPacket{})
 		}
 		return nil, nil
@@ -168,7 +172,7 @@ func (l *legionSession) handle(now time.Time, all map[uint16]catalog.LegionSolo,
 		l.extraHPPercent = 0
 		return append(out, legionMove(town, rule.CampArea, rule.CampX, rule.CampY)...), nil
 	case 42, 72:
-		return l.retreat(id, p, rule, ops)
+		return l.retreat(now, id, p, rule, ops)
 	case 1646:
 		if l.step == legionMovie && len(p) == 8 && p[0] == 1 {
 			return l.showResult()
@@ -205,8 +209,11 @@ func (l *legionSession) handle(now time.Time, all map[uint16]catalog.LegionSolo,
 	}
 	switch id {
 	case 2045:
-		if l.awaitingApocalypseGate() && req.Second == l.view.Phase+1 {
-			return l.crossApocalypseGate(now, rule, ops, true)
+		if l.awaitingApocalypseGate() && req.Second > l.view.Phase && req.Second <= l.last {
+			return l.crossApocalypseGate(now, rule, ops, req.Second, true)
+		}
+		if l.content == 107 && l.view.Phase == 1 && l.step == legionReady && l.inScene {
+			return nil, entryDenied("请从导航室的真实出口进入首领房。")
 		}
 		if req.Second != l.view.Phase {
 			return nil, entryDenied("请选择当前军团关卡。")
@@ -222,9 +229,16 @@ func (l *legionSession) handle(now time.Time, all map[uint16]catalog.LegionSolo,
 		next := l.view.Phase
 		gate := l.awaitingApocalypseGate()
 		if gate {
-			next++
+			// The C2062 target is the selected physical gate, not the next index.
+			next = -1
+			for i, stage := range l.view.Stages {
+				if stage.Dungeon == uint32(req.First) {
+					next = int32(i)
+					break
+				}
+			}
 		}
-		if l.content < 104 || next <= 0 || next > l.last || int(next) >= len(l.view.Stages) || (!l.inScene && l.step != legionReady) || !l.paid ||
+		if l.content < 104 || next <= 0 || next > l.last || int(next) >= len(l.view.Stages) || (!l.inScene && l.step != legionReady && !gate) || !l.paid ||
 			req.Flag != 0 || req.First <= 0 || uint32(req.First) != l.view.Stages[next].Dungeon {
 			return nil, entryDenied("请选择已解锁的下一关。")
 		}
@@ -234,7 +248,7 @@ func (l *legionSession) handle(now time.Time, all map[uint16]catalog.LegionSolo,
 		}
 		var out []gamewire.RaidPacket
 		if gate {
-			out, err = l.crossApocalypseGate(now, rule, ops, true)
+			out, err = l.crossApocalypseGate(now, rule, ops, next, true)
 		} else {
 			out, err = l.enter(now, rule, ops, true)
 		}
@@ -243,6 +257,19 @@ func (l *legionSession) handle(now time.Time, all map[uint16]catalog.LegionSolo,
 		}
 		return append(out, ack), nil
 	case 2356:
+		// Same-duty repeat while still in the loaded navigation room is an
+		// idempotent selection, not a stage clear.
+		if l.content == 107 && req.Content == 107 && l.paid && l.inScene && l.view.Phase == 0 && l.step == legionFighting && l.view.Role != 0 && uint32(req.First) == l.view.Role && ops.gate != nil && ops.gate() {
+			state, err := l.view.Packet()
+			if err != nil {
+				return nil, err
+			}
+			return []gamewire.RaidPacket{state, gamewire.LegionRoleResponse()}, nil
+		}
+		// Native client may also replay after the genuine prologue clear.
+		if l.content == 107 && req.Content == 107 && l.paid && l.view.Phase == 1 && l.view.PhaseMarks[0] == 1 && l.view.Role != 0 && uint32(req.First) == l.view.Role && (l.step == legionReady || l.step == legionFighting) {
+			return []gamewire.RaidPacket{gamewire.LegionRoleResponse()}, nil
+		}
 		if l.content == 107 && req.Content == 107 && req.First >= 1 && req.First <= 2 && l.step == legionFighting && l.view.Phase == 0 && l.view.Role == 0 {
 			if ops.gate == nil || !ops.gate() {
 				return nil, entryDenied("请在末世录导航室加载完成后选择职责。")
@@ -252,13 +279,10 @@ func (l *legionSession) handle(now time.Time, all map[uint16]catalog.LegionSolo,
 			if err != nil {
 				return nil, err
 			}
-			// Project the chosen role before opening the first combat gate.
-			// As with the subsequent gates C2062 may arrive before the timer.
-			next, err := l.clear(now, rule, ops)
-			if err != nil {
-				return nil, err
-			}
-			return append([]gamewire.RaidPacket{state, gamewire.LegionRoleResponse()}, next...), nil
+			// Old native HandleModernRole publishes the selected role in
+			// phase0, then ACK. The roleselect actor subsequently reports
+			// its own C39, and the player uses the navigation-room exit.
+			return []gamewire.RaidPacket{state, gamewire.LegionRoleResponse()}, nil
 		}
 	case 2292:
 		if l.content == 106 && l.step == legionFighting && req.Flag < 7 && req.First > 0 && rule.RelicSource[req.Flag] == uint32(req.First) {
@@ -401,7 +425,10 @@ func legionDraw(rule catalog.LegionSolo, phase int32) ([]gamewire.LegionOffer, e
 }
 
 func (l *legionSession) prepare(rule catalog.LegionSolo) ([]gamewire.RaidPacket, error) {
-	phase := l.view.Phase + 1
+	return l.prepareAt(rule, l.view.Phase+1)
+}
+
+func (l *legionSession) prepareAt(rule catalog.LegionSolo, phase int32) ([]gamewire.RaidPacket, error) {
 	offers, err := legionDraw(rule, phase)
 	if err != nil {
 		return nil, err
@@ -542,8 +569,15 @@ func (l *legionSession) enter(now time.Time, rule catalog.LegionSolo, ops legion
 		if l.view.Role == 0 || !l.paid {
 			return nil, entryDenied("请先在末世录导航室选择职责。")
 		}
+		if err := apocalypseValidatePath567(l.view); err != nil {
+			return nil, err
+		}
+		if !slices.Contains(apocalypseRouteForView567(l.view), l.view.Phase) {
+			return nil, entryDenied("末世录目标未经路线选择。")
+		}
 		for i := int32(0); i < l.view.Phase; i++ {
-			if l.view.Stages[i].Status != 1 || l.view.PhaseMarks[i] != 1 {
+			status := apocalypseStageExpected567(l.view, i, false)
+			if l.view.Stages[i].Status != status || (l.view.PhaseMarks[i] == 1) != (status == 1) {
 				return nil, entryDenied("请先完成末世录前置关卡。")
 			}
 		}
@@ -559,6 +593,9 @@ func (l *legionSession) enter(now time.Time, rule catalog.LegionSolo, ops legion
 		}
 		if view.Phase == 1 {
 			view.FirstBossEnteredAt = uint32(now.Unix())
+			if apocalypseRouteSupported567(rule) {
+				apocalypseApplyGateBoard567(&view, 0)
+			}
 		}
 	}
 	state, err := view.Packet()
@@ -677,6 +714,9 @@ func (l *legionSession) clear(now time.Time, rule catalog.LegionSolo, ops legion
 	if l.content == 107 {
 		l.view.PhaseMarks[phase] = 1
 		l.view.ClearMilliseconds[phase] = uint64(elapsed.Milliseconds())
+		if phase == 1 && apocalypseRouteSupported567(rule) {
+			apocalypseApplyGateBoard567(&l.view, elapsed)
+		}
 	}
 	l.step, l.view.Status, l.view.Outcome = legionCleared, 2, 3
 	// Don't leave a player stranded if the result prompt is dismissed
@@ -691,6 +731,7 @@ func (l *legionSession) clear(now time.Time, rule catalog.LegionSolo, ops legion
 			// Project the first boss clear, then the gate board for that
 			// same phase. C2062 or the existing solo timer commits the move.
 			l.view.Outcome = 0
+			l.readyAt = time.Time{}
 			return l.sendState(out...)
 		}
 		next, err := l.advance(rule, ops)
@@ -699,7 +740,7 @@ func (l *legionSession) clear(now time.Time, rule catalog.LegionSolo, ops legion
 		}
 		// Venus sends C2062 after its local transition (around 20s).
 		// Starting the fight early consumes the clock during the cutscene.
-		if l.step == legionReady && l.content != 106 {
+		if l.step == legionReady && l.content != 106 && !(l.content == 107 && phase == 0) {
 			l.readyAt = now.Add(5 * time.Second)
 		}
 		return append(out, next...), nil
@@ -712,17 +753,37 @@ func (l *legionSession) awaitingApocalypseGate() bool {
 		(l.view.Choice == 1 || l.view.Choice == 2)
 }
 
-func (l *legionSession) crossApocalypseGate(now time.Time, rule catalog.LegionSolo, ops legionOps, ack bool) ([]gamewire.RaidPacket, error) {
-	if !l.awaitingApocalypseGate() || !l.inScene || !l.paid || len(l.view.Stages) != 6 || l.last != 5 ||
+func (l *legionSession) crossApocalypseGate(now time.Time, rule catalog.LegionSolo, ops legionOps, target int32, ack bool) ([]gamewire.RaidPacket, error) {
+	if !l.awaitingApocalypseGate() || !l.paid || len(l.view.Stages) != 6 || l.last != 5 || !apocalypseRouteSupported567(rule) ||
 		l.view.Role == 0 || l.view.PhaseMarks[0] != 1 || l.view.PhaseMarks[1] != 1 || l.view.Stages[1].Status != 1 {
 		return nil, entryDenied("请先通关末世录首个战斗区域。")
 	}
-	// No compiled gateflow is present in this CN script cache. Follow
-	// the next COS row; an arbitrary later dungeon is never a shortcut.
-	if _, err := l.advance(rule, ops); err != nil {
+	board := apocalypseBoardForState567(l.view, time.Duration(l.view.ClearMilliseconds[1])*time.Millisecond)
+	var flow byte
+	for _, f := range board {
+		path := apocalypseFlow567(l.view.Choice, f)
+		if len(path) > 0 && path[0] == target {
+			flow = f
+			break
+		}
+	}
+	if flow == 0 {
+		return nil, entryDenied("该末世录传送门未开启或已封闭。")
+	}
+	before := *l
+	before.view.Stages = slices.Clone(l.view.Stages)
+	l.view.ApocalypseFlow = flow
+	l.readyAt = time.Time{}
+	if _, err := l.prepareAt(rule, target); err != nil {
+		*l = before
 		return nil, err
 	}
-	return l.enter(now, rule, ops, ack)
+	out, err := l.enter(now, rule, ops, ack)
+	if err != nil {
+		*l = before
+		return nil, err
+	}
+	return out, nil
 }
 
 func (l *legionSession) settle(rule catalog.LegionSolo, ops legionOps, elapsed time.Duration, succeeded bool) ([]gamewire.RaidPacket, error) {
@@ -777,7 +838,16 @@ func (l *legionSession) advance(rule catalog.LegionSolo, ops legionOps) ([]gamew
 		return nil, entryDenied("请先完成当前军团关卡。")
 	}
 	l.readyAt = time.Time{}
-	state, err := l.prepare(rule)
+	next := l.view.Phase + 1
+	if l.content == 107 && l.view.ApocalypseFlow != 0 {
+		path := apocalypseRouteForView567(l.view)
+		at := slices.Index(path, l.view.Phase)
+		if at < 0 || at+1 >= len(path) {
+			return nil, fmt.Errorf("invalid Apocalypse route advance")
+		}
+		next = path[at+1]
+	}
+	state, err := l.prepareAt(rule, next)
 	if err != nil {
 		return nil, err
 	}
@@ -815,7 +885,7 @@ func (l *legionSession) showResult() ([]gamewire.RaidPacket, error) {
 	return l.sendState()
 }
 
-func (l *legionSession) retreat(id uint16, p []byte, rule catalog.LegionSolo, ops legionOps) ([]gamewire.RaidPacket, error) {
+func (l *legionSession) retreat(now time.Time, id uint16, p []byte, rule catalog.LegionSolo, ops legionOps) ([]gamewire.RaidPacket, error) {
 	if !l.inScene && !l.retryPending {
 		return nil, entryDenied("当前不在军团地下城。")
 	}
@@ -838,6 +908,18 @@ func (l *legionSession) retreat(id uint16, p []byte, rule catalog.LegionSolo, op
 	if !l.inScene {
 		// The client can repeat a withdrawal while the camp is loading.
 		return []gamewire.RaidPacket{ack}, nil
+	}
+	if l.awaitingApocalypseGate() {
+		if ops.camp == nil {
+			return nil, fmt.Errorf("missing Apocalypse gate camp")
+		}
+		l.inScene = false
+		l.readyAt = time.Time{}
+		out := append([]gamewire.RaidPacket{ack}, ops.camp()...)
+		return l.sendState(out...)
+	}
+	if l.content == 107 && l.view.Phase == 1 && l.step == legionFighting && apocalypseRouteSupported567(rule) {
+		apocalypseLatchClosed567(&l.view, now.Sub(l.enteredAt))
 	}
 	if l.step == legionCleared && l.view.Phase < l.last {
 		next, err := l.advance(rule, ops)

@@ -244,6 +244,12 @@ func TestLegionResumeAllRoutes(t *testing.T) {
 				x := replayLegion(t, rule, mode)
 				x.pool = pools[content]
 				for phase := int32(0); phase <= x.l.last; phase++ {
+					if content == 107 && difficulty > 0 && phase == 2 {
+						if !x.l.awaitingApocalypseGate() {
+							t.Fatal("lost earned gate on reconnect")
+						}
+						x.send(2062, legionReq(48, int32(x.l.view.Stages[phase].Dungeon), 0))
+					}
 					if x.l.view.Phase != phase {
 						t.Fatalf("expected phase %d, got %d", phase, x.l.view.Phase)
 					}
@@ -275,6 +281,15 @@ func TestLegionResumeAllRoutes(t *testing.T) {
 					x.send(2045, req)
 					if content == 107 && phase == 0 {
 						x.send(2356, legionReq(16, 1, 107))
+						if x.l.view.Phase != 0 || x.l.view.Role != 1 {
+							t.Fatal("selected duty advanced navigation")
+						}
+						x.reconnect(time.Second, true)
+						if x.l.view.Phase != 0 || x.l.view.Role != 1 {
+							t.Fatal("lost selection on navigation reconnect")
+						}
+						x.send(2045, req)
+						x.send(39, nil)
 					} else {
 						x.send(39, nil)
 					}

@@ -116,3 +116,20 @@ func (l *PVFEquipmentLookup) read(template uint32) (Item, bool) {
 	}
 	return item, true
 }
+
+// Match NewAvatarState's lowest authored choice, including fixed/no-selection
+// shared cases, without treating unknown ability data as option zero.
+func (l *PVFEquipmentLookup) DefaultAvatarOption(item Item) (uint16, error) {
+	opts, e := l.AvatarOptions(item)
+	if e != nil {
+		return 0, e
+	}
+	if len(opts) == 0 {
+		return 0, nil
+	}
+	best := opts[0]
+	for _, x := range opts[1:] {
+		best = min(best, x)
+	}
+	return best, nil
+}

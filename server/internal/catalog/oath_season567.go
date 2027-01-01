@@ -39,16 +39,11 @@ func (s OathSeason567) MaximumXP() uint32 {
 // ItemExperience follows the item's source and difficulty, never a client value.
 // Only unrestricted town items without a weekly penalty can use this route.
 func (s OathSeason567) ItemExperience(it Item, level byte) (source, xp uint32) {
-	if !it.Stackable || it.Kind != "[etc]" || s.InitialLevel(level) == 0 || int32(level) < it.MinimumLevel {
+	if !it.Stackable || it.Kind != "[etc]" {
 		return 0, 0
 	}
-	c := it.Source.Cells
-	job, place, action := section(c, "[usable job]"), section(c, "[action usable place]"), section(c, "[action type]")
-	if len(job) != 1 || job[0].Text != "[all]" || len(place) != 2 || place[0].Text != "[seria room]" || place[1].Text != "[village]" ||
-		len(action) != 4 || action[0].Text != "[season level system exp]" || action[1].Type != 0 || action[1].Value != 5 || action[2].Type != 0 || action[3].Type != 0 {
-		return 0, 0
-	}
-	return uint32(action[2].Value), s.itemXP[[2]int32{action[2].Value, action[3].Value}]
+	r := s.ExperienceRule(it.ID, level)
+	return r.Source, r.XP
 }
 
 func LoadOathSeason567(a *pvf.Archive) (OathSeason567, error) {

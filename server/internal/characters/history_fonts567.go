@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"slices"
+	"time"
 
 	"dnflocal/internal/catalog"
 )
@@ -17,53 +19,122 @@ CREATE TABLE IF NOT EXISTS history_font_selections_567(
 	skin INTEGER NOT NULL, PRIMARY KEY(account,role,category));`
 
 type FontState567 struct {
-	Owned              []uint32
+	Owned, Account     []uint32
 	Normal, Cumulative uint32
+	Expiry             map[uint32]uint32
 }
 
-func readFonts567(ctx context.Context, tx *sql.Tx, role int64) (FontState567, error) {
+func (s FontState567) owns(id uint32) bool {
+	return id == catalog.NormalFont567 || id == catalog.CumulativeFont567 || slices.Contains(s.Owned, id) || slices.Contains(s.Account, id)
+}
+
+func readFonts567(ctx context.Context, tx *sql.Tx, role int64, known ...func(uint32) bool) (FontState567, error) {
+	return readFontsAt567(ctx, tx, role, time.Now(), known...)
+}
+func readFontsAt567(ctx context.Context, tx *sql.Tx, role int64, now time.Time, known ...func(uint32) bool) (FontState567, error) {
 	var empty FontState567
 	account, err := accountForCera(ctx, tx, role)
 	if err != nil {
 		return empty, err
 	}
 	state := FontState567{Normal: catalog.NormalFont567, Cumulative: catalog.CumulativeFont567}
-	rows, err := tx.QueryContext(ctx, `SELECT skin FROM history_fonts_567
-		WHERE account=? AND role=? ORDER BY skin`, account, role)
+	var valid func(uint32) bool
+	if len(known) > 0 {
+		valid = known[0]
+	}
+	if valid != nil {
+		c, a, e := readFrameFontOwned567(ctx, tx, role, account, 2, valid)
+		if e != nil {
+			return empty, e
+		}
+		state.Owned = append(state.Owned, c...)
+		state.Account = append(state.Account, a...)
+	}
+	has, err := skinTable567(ctx, tx, "history_fonts_567")
 	if err != nil {
 		return empty, err
 	}
-	defer rows.Close()
-	for rows.Next() {
-		var skin uint32
-		if err = rows.Scan(&skin); err != nil {
+	if has {
+		rows, err := tx.QueryContext(ctx, `SELECT skin FROM history_fonts_567 WHERE account=? AND role=? ORDER BY skin`, account, role)
+		if err != nil {
 			return empty, err
 		}
-		state.Owned = append(state.Owned, skin)
+		for rows.Next() {
+			var id uint32
+			if err = rows.Scan(&id); err != nil {
+				rows.Close()
+				return empty, err
+			}
+			if valid == nil || valid(id) {
+				state.Owned = append(state.Owned, id)
+			}
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return empty, err
+		}
 	}
-	if err = rows.Err(); err != nil {
+	state.Owned, state.Account, state.Expiry, err = readTimedFrameFontOwned567(ctx, tx, role, account, 2, valid, now, state.Owned, state.Account)
+	if err != nil {
 		return empty, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT coalesce(max(CASE WHEN category=2 THEN skin END),?),
-		coalesce(max(CASE WHEN category=6 THEN skin END),?)
-		FROM history_font_selections_567 WHERE account=? AND role=?`,
-		state.Normal, state.Cumulative, account, role).Scan(&state.Normal, &state.Cumulative)
+	state.Owned, state.Account = mergeFrameFontScope567(state.Owned, state.Account)
+	for _, category := range []uint32{2, 6} {
+		var id uint32
+		var set bool
+		has, e := skinTable567(ctx, tx, "history_font_selections_567")
+		if e != nil {
+			return empty, e
+		}
+		if has {
+			e = tx.QueryRowContext(ctx, `SELECT skin FROM history_font_selections_567 WHERE account=? AND role=? AND category=?`, account, role, category).Scan(&id)
+			if e != nil && e != sql.ErrNoRows {
+				return empty, e
+			}
+			set = e == nil
+		}
+		if !set && valid != nil {
+			has, e = skinTable567(ctx, tx, "legacy_character_skin_selection")
+			if e != nil {
+				return empty, e
+			}
+			if has {
+				var b []byte
+				e = tx.QueryRowContext(ctx, `SELECT skin_ids FROM legacy_character_skin_selection WHERE character_id=? AND category=?`, role, category).Scan(&b)
+				if e != nil && e != sql.ErrNoRows {
+					return empty, e
+				}
+				if e == nil && len(b) == 4 {
+					ids, e := frameSkinIDs567(b)
+					if e != nil {
+						return empty, e
+					}
+					id = ids[0]
+					set = true
+				}
+			}
+		}
+		if set && state.owns(id) && (valid == nil || valid(id)) {
+			if category == 2 {
+				state.Normal = id
+			} else {
+				state.Cumulative = id
+			}
+		}
+	}
 	return state, err
 }
 
 // Login only reads existing ownership. First registration creates the tables.
-func (s *Store) HistoryFonts567(ctx context.Context, role int64) (FontState567, error) {
+func (s *Store) HistoryFonts567(ctx context.Context, role int64, known ...func(uint32) bool) (FontState567, error) {
 	var empty FontState567
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return empty, err
 	}
 	defer tx.Rollback()
-	var exists bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='history_fonts_567')").Scan(&exists); err != nil || !exists {
-		return empty, err
-	}
-	return readFonts567(ctx, tx, role)
+	return readFonts567(ctx, tx, role, known...)
 }
 
 // RegisterFont567 resolves the item from the actual bag slot. Unlock and
@@ -121,7 +192,7 @@ func (s *Store) RegisterFont567(ctx context.Context, role int64, slot uint16, fo
 	return state, item, n == 1, nil
 }
 
-func (s *Store) SelectFont567(ctx context.Context, role int64, category, skin uint32) error {
+func (s *Store) SelectFont567(ctx context.Context, role int64, category, skin uint32, known ...func(uint32) bool) error {
 	if category != 2 && category != 6 || skin == 0 {
 		return fmt.Errorf("invalid damage font selection")
 	}
@@ -142,10 +213,11 @@ func (s *Store) SelectFont567(ctx context.Context, role int64, category, skin ui
 		defaultSkin = catalog.CumulativeFont567
 	}
 	if skin != defaultSkin {
-		var owned bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM history_fonts_567 WHERE account=? AND role=? AND skin=?)`, account, role, skin).Scan(&owned); err != nil {
-			return err
+		state, e := readFonts567(ctx, tx, role, known...)
+		if e != nil {
+			return e
 		}
+		owned := state.owns(skin) && skin != catalog.NormalFont567 && skin != catalog.CumulativeFont567
 		if !owned {
 			return fmt.Errorf("damage font not owned")
 		}

@@ -107,6 +107,9 @@ func deliverAvatarInventory(store *characters.Store, role int64, send func(kind 
 		// 隐藏成一件,与真实持有不一致。历史多行失败发生在行形状仍缺字节时,
 		// 不能据此丢弃合法实例;保留当前224字节行与逐件发送,仅去掉过滤。
 		row := gamewire.SpaceRow{Record: gamewire.StoredItemRecord(item)}
+		if workshopDyeWire567 {
+			row.BlockB = item.AvatarAux
+		}
 		// 空间 1 的行必须是 212 + 两段长度前缀块(各 4 字节)+ 尾部 u32 = 224 字节:
 		// 两段块按空间无条件读(`0x145E50B70`/`0x145E50BB0` 的 r8d==1 分支),
 		// 尾部 u32 按物品表类型 ≤ 11 读(`0x145F17180`)。缺任何一段都会让客户端把
@@ -214,6 +217,13 @@ func withInventory(plan []entryPacket, items []characters.Item, level byte, xp u
 	for _, p := range plan {
 		if p.Name == "actor_detail" && gamewire.IsEntry565ActorDetail(p.Body) {
 			for _, q := range plan {
+				// The native C# login sends space 47 before the mode1 actor.
+				// Register the worn jade before its effect/model projection.
+				if q.Name == "actor_detail" && oddActorDetailEnabled567 {
+					if odd, err := oddInventoryPacket567(items); err == nil {
+						out = append(out, odd)
+					}
+				}
 				out = append(out, q)
 				if q.Name == "actor_basic" {
 					out = append(out, entryPacket{"personal_vault_initialized", 0, 13, gamewire.PersonalVault(vault.Capacity, vaultRows)})
@@ -394,7 +404,7 @@ func prepareEntryFor(serverID, channelID, channelType uint32, r characters.Role,
 	if e = gamewire.SetActorDetailSkillOptions565(detail, state.SkillOptions); e != nil {
 		return nil, e
 	}
-	skills, e := gamewire.SkillInfoWithCommands(r.Level, trees, state.RemainingSP, state.SkillOptions, state.SkillCommands)
+	skills, e := gamewire.SkillInfoWithCommands(r.Level, trees, state.RemainingSP, state.SkillOptions, p.SkillCommandsWithDefaults(state.SkillCommands))
 	if e != nil {
 		return nil, e
 	}

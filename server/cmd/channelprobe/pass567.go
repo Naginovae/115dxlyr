@@ -59,7 +59,14 @@ func (s *activitySession) passCommand567(p *characters.PassPlan567, args []strin
 	case "全领", "全部领取", "领取":
 		a.Claim = true
 	default:
-		if len(args) != 2 || args[0] != "领取" && args[0] != "免费" && args[0] != "尊享" {
+		if len(args) != 2 {
+			return s.notice567(help)
+		}
+		switch args[0] {
+		case "领取", "免费", "高级":
+		case "领取至", "免费至", "高级至":
+			a.Through = true
+		default:
 			return s.notice567(help)
 		}
 		lv, err := strconv.Atoi(args[1])
@@ -67,7 +74,7 @@ func (s *activitySession) passCommand567(p *characters.PassPlan567, args []strin
 			return s.notice567(help)
 		}
 		a.Claim, a.Level = true, lv
-		if args[0] == "免费" {
+		if args[0] == "免费" || args[0] == "免费至" {
 			a.Track = 0
 		} else if args[0] == "尊享" {
 			a.Track = 1

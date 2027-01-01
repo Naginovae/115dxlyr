@@ -9,24 +9,27 @@ import (
 )
 
 type InitialState struct {
-	SkillCommands  map[uint16][]byte  `json:"-"`
-	SkillOptions   [2]SkillOptions    `json:"-"`
-	Learned        [2][]LearnedSkill  `json:"-"`
-	RemainingSP    [2]uint16          `json:"-"`
-	Source         string             `json:"source"`
-	Profession     byte               `json:"profession"`
-	Attributes     map[string]float32 `json:"attributes"`
-	Skills         []catalog.Skill    `json:"skills"`
-	BirthStage     string             `json:"birth_stage"`
-	PresetApplied  bool               `json:"preset_applied,omitempty"`
-	Preset         byte               `json:"preset,omitempty"`
-	PresetSkillIDs []uint16           `json:"preset_skill_ids,omitempty"`
+	SkillContractBonus int                `json:"-"`
+	SkillCommands      map[uint16][]byte  `json:"-"`
+	SkillOptions       [2]SkillOptions    `json:"-"`
+	Learned            [2][]LearnedSkill  `json:"-"`
+	RemainingSP        [2]uint16          `json:"-"`
+	Source             string             `json:"source"`
+	Profession         byte               `json:"profession"`
+	Attributes         map[string]float32 `json:"attributes"`
+	Skills             []catalog.Skill    `json:"skills"`
+	BirthStage         string             `json:"birth_stage"`
+	PresetApplied      bool               `json:"preset_applied,omitempty"`
+	Preset             byte               `json:"preset,omitempty"`
+	PresetSkillIDs     []uint16           `json:"preset_skill_ids,omitempty"`
 }
 
 // EnsureInitial seeds existing stage-one characters once. Re-entry restores
 // persisted skills; a reconnect must never grant again or reset later changes.
 func (s *Store) EnsureInitial(ctx context.Context, r Role, c catalog.Starter) (InitialState, error) {
 	var state InitialState
+	bonus := s.skillContractBonus(ctx, r.ID)
+	state.SkillContractBonus = bonus
 	if _, e := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS character_initial_state(character_id INTEGER PRIMARY KEY REFERENCES characters(id),source_sha256 TEXT NOT NULL,state_json TEXT NOT NULL)`); e != nil {
 		return state, e
 	}
@@ -73,7 +76,7 @@ func (s *Store) EnsureInitial(ctx context.Context, r Role, c catalog.Starter) (I
 	for k, v := range p.Attributes {
 		attributes[k] = v
 	}
-	state = InitialState{Source: c.Source.Checksum, Profession: r.Profession, Attributes: attributes, Skills: append([]catalog.Skill(nil), p.Skills...), BirthStage: "pending"}
+	state = InitialState{SkillContractBonus: bonus, Source: c.Source.Checksum, Profession: r.Profession, Attributes: attributes, Skills: append([]catalog.Skill(nil), p.Skills...), BirthStage: "pending"}
 	if e = applySourcePreset(&state, r, c); e != nil {
 		return state, e
 	}

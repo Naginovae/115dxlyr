@@ -45,6 +45,20 @@ func GMAmplification(a *pvf.Archive) (*catalog.Amplification, error) {
 // for using a book in-game is separate and remains in RequireAmplifiable.
 func (s *Server) resolveGrowth(v Item, count uint32, level, option byte) (characters.MailAttachment, error) {
 	a := v.attachment(count)
+	if a.Avatar && level == 0 && option == 0 {
+		if s.AvatarEquipment == nil {
+			return a, fmt.Errorf("missing avatar PVF options")
+		}
+		def, ok := s.AvatarEquipment.Item(v.ID)
+		if !ok || def.Kind != v.Kind {
+			return a, fmt.Errorf("invalid avatar PVF part")
+		}
+		selected, e := s.AvatarEquipment.DefaultAvatarOption(def)
+		if e != nil {
+			return a, e
+		}
+		a.Durability = selected
+	}
 	if level == 0 && option == 0 {
 		return a, nil
 	}
@@ -110,7 +124,7 @@ func (s *Server) grant(ctx context.Context, req grantRequest) (any, error) {
 		}
 		gifts = append(gifts, characters.AdminGift{
 			Template: v.ID, Count: p.Count, Kind: v.Kind, Name: v.Name, Stackable: v.Stackable, Avatar: growth.Avatar,
-			Durability: uint16(v.Durability), StackLimit: v.StackLimit, Reinforcement: p.Reinforcement,
+			Durability: growth.Durability, StackLimit: v.StackLimit, Reinforcement: p.Reinforcement,
 			AmplifyType: growth.AmplifyType, AmplifyValue: growth.AmplifyValue,
 		})
 	}

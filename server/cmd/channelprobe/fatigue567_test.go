@@ -32,6 +32,7 @@ func TestEventMedicines567(t *testing.T) {
 		t.Fatal(err)
 	}
 	const sixty, thirty = 490044466, 490044731
+	const noCool = 490044556
 	m.client[thirty] = catalog.ShopMedicine{Template: thirty}
 	if err := m.install567(a); err == nil || m.handles(sixty) || m.client[thirty].Template != thirty {
 		t.Fatal("partial or conflicting bind")
@@ -40,6 +41,36 @@ func TestEventMedicines567(t *testing.T) {
 	if err = m.install567(a); err != nil {
 		t.Fatal(err)
 	}
+	if len(m.fatigue.Items) != 17 {
+		t.Fatalf("expected 17 verified event fatigue medicines, got %d", len(m.fatigue.Items))
+	}
+	for _, id := range []uint32{490044371, 490044583} {
+		if _, ok := m.fatigue.Items[id]; ok {
+			t.Fatalf("unsupported item %d generically admitted", id)
+		}
+	}
+	for _, id := range []uint32{490044490, 490044536} {
+		rule := m.fatigue.Items[id]
+		if !rule.Village || rule.Dungeon {
+			t.Fatalf("absent place must be town only for %d", id)
+		}
+	}
+	if r := m.fatigue.Items[noCool]; r.Amount != 5 || r.CooldownMS != 0 || r.DailyUses != 3 {
+		t.Fatalf("wrong actual no-cooldown policy %+v", r)
+	}
+	if r := m.fatigue.Items[490044135]; !r.AssaultRestricted || !r.Village || !r.Dungeon {
+		t.Fatalf("missing authored assault exclusion %+v", r)
+	}
+	t.Logf("17 exact event fatigue medicines registered; material/unknown restriction excluded")
+	extraScript, err := catalog.ReadScript(a, "stackable/490044001/chn_490044105.stk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	extraRule, err := catalog.ParseFatiguePotion(490044105, extraScript)
+	if err != nil {
+		t.Fatal(err)
+	}
+	supplemental := catalog.FatiguePotions{Items: map[uint32]catalog.FatiguePotion{490044105: extraRule}}
 	if err = a.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +132,7 @@ func TestEventMedicines567(t *testing.T) {
 		return m.use44(s, role.ID, shopMedicine44(slot, id), false, nil, 0, at)
 	}
 	use507 := func(slot uint16) ([]entryPacket, uint16, uint16, error) {
-		return m.use507(s, role.ID, shopMedicine507(slot), catalog.FatiguePotions{}, true)
+		return m.use507(s, role.ID, shopMedicine507(slot), supplemental, true)
 	}
 	seed("UPDATE characters SET level=50 WHERE id=?")
 	if _, _, _, err := use507(y); !errors.Is(err, characters.ErrFatigueFull) {
@@ -171,4 +202,24 @@ func TestEventMedicines567(t *testing.T) {
 	check(44, 50, out, used, limit, err)
 	out, used, limit, err = use44(y, thirty, next)
 	check(44, 20, out, used, limit, err)
+	// Current source has no cooldown tag but a three-use daily cap. The
+	// fourth attempted use leaves one remaining item and fatigue unchanged.
+	dose, err := s.GrantBagItem(ctx, role.ID, "source-no-cool", noCool, 4, 100, "[expert town potion]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := uint16(1); i <= 3; i++ {
+		out, used, limit, err = use44(dose.Slot, noCool, next)
+		check(44, 20-5*i, out, used, limit, err)
+	}
+	if _, _, _, err = use44(dose.Slot, noCool, next); !errors.Is(err, characters.ErrFatigueDaily) {
+		t.Fatalf("actual daily cap: %v", err)
+	}
+	remaining, err := s.Items(ctx, role.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if it, ok := findSlotItem(remaining, 0, dose.Slot); !ok || it.Quantity != 1 {
+		t.Fatalf("daily refusal consumed extra %+v", it)
+	}
 }

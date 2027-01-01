@@ -22,7 +22,7 @@ func CreatureLevel(i characters.Item) byte {
 // takes no expansion parameter and all records are exactly 212 bytes.
 func CreatureInventory(items []characters.Item) ([]byte, error) {
 	var rows []ItemRecord
-	var seen [376]bool
+	var seen [432]bool
 	for _, i := range items {
 		if i.Space != characters.CreatureSpace {
 			continue
@@ -30,7 +30,7 @@ func CreatureInventory(items []characters.Item) ([]byte, error) {
 		if int(i.Slot) >= len(seen) || seen[i.Slot] || i.Template == 0 || i.Template == ^uint32(0) {
 			return nil, fmt.Errorf("invalid creature inventory slot %d", i.Slot)
 		}
-		if (i.Slot < 320) != (i.Creature != nil) || i.Creature != nil && i.Creature.Key == 0 {
+		if (i.Slot < 320) != (i.Creature != nil) && !(i.Slot < 320 && i.Creature == nil && characters.PetEgg567(i.Template)) || i.Creature != nil && i.Creature.Key == 0 || i.Slot >= 376 && (i.Template != characters.PetFood567 && i.Template != characters.PetRename567 || len(i.State) != 212 || binary.LittleEndian.Uint32(i.State[6:]) == 0) {
 			return nil, fmt.Errorf("creature inventory identity mismatch at slot %d", i.Slot)
 		}
 		seen[i.Slot] = true
@@ -61,6 +61,9 @@ func CreatureLists(items []characters.Item) ([][]byte, error) {
 	for _, i := range items {
 		if (i.Space == characters.CreatureSpace && i.Slot < 320) || (i.Space == 3 && isCreatureSlot(i.Slot)) {
 			if i.Creature == nil {
+				if i.Space == characters.CreatureSpace && characters.PetEgg567(i.Template) {
+					continue
+				}
 				return nil, fmt.Errorf("missing creature instance at %d/%d", i.Space, i.Slot)
 			}
 			pets = append(pets, i)

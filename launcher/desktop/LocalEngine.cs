@@ -160,11 +160,12 @@ namespace EpicRoad {
             Files.Save(file,c);
             return file;
         }
-        internal Process Play(LocalProfile profile) {
+        internal Process Play(LocalProfile profile,Action<ServerInfo> beforeClient=null) {
             string db=Profiles.Database(profile.id);
             if (ClientRunning() || Running(GameConsole)) throw new InvalidOperationException("游戏已运行或正在启动。");
             string file=ClientConfig(profile,db);
-            Start(db);
+            var service=Start(db);
+            if(beforeClient!=null)beforeClient(service);
             return Spawn(GameConsole,Launcher,new[]{"--config",file,"--console","--no-dialog"});
         }
         internal void OpenGM(LocalProfile profile) {

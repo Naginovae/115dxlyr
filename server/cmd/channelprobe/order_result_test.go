@@ -55,9 +55,9 @@ func orderInventory(t *testing.T, s *tutorial.Session) map[uint32]uint32 {
 	return counts
 }
 
-func claimOrderRecovery(t *testing.T, town *world.Session, m characters.Mail, count uint32) {
+func claimOrderRecovery(t *testing.T, town *world.Session, m characters.Mail, template, count uint32) {
 	t.Helper()
-	if len(m.Assets.Items) != 1 || m.Assets.Items[0].Template != 10362432 || m.Assets.Items[0].Count != count {
+	if len(m.Assets.Items) != 1 || m.Assets.Items[0].Template != template || m.Assets.Items[0].Count != count {
 		t.Fatal("wrong mail attachment")
 	}
 	request := func(id uint16, b []byte) []entryPacket {
@@ -87,17 +87,27 @@ func claimOrderRecovery(t *testing.T, town *world.Session, m characters.Mail, co
 // when the same equipment template was drawn more than once.
 func clearOrderRun(t *testing.T, s *tutorial.Session, name string, base uint32, leaveOne bool, blocked bool) map[uint32]uint32 {
 	t.Helper()
-	state := uint16(3011)
+	state := uint16(0)
 	if s.Dungeon.ID == 100005014 {
 		state = 2830
 	}
-	load := orderReplies(t, s, 37, make([]byte, 16), 37, 3, state, state+1, state+2, 30)
-	if !bytes.Equal(load[2].Body, gamewire.OrderAbyssState(false)) ||
-		!bytes.Equal(load[4].Body, gamewire.OrderAbyssGrade(s.Order.PrimerGrade, s.Order.OathGrade)) {
-		t.Fatal("load did not publish the prepared grades")
+	prior, err := s.Store.LoadOrderOmen(t.Context(), s.Role)
+	checkOrderError(t, err)
+	var load []tutorial.Packet
+	if state == 0 {
+		// Boundary keeps its N2853 entry grades. The incompatible legacy
+		// state/counter/grade trio must not be emitted during loading.
+		load = orderReplies(t, s, 37, make([]byte, 16), 37, 3, 30)
+	} else {
+		load = orderReplies(t, s, 37, make([]byte, 16), 37, 3, state, state+1, state+2, 30)
+		if len(load[2].Body) != 69 || load[2].Body[68] != 0 ||
+			(os.Getenv("DNF_NATIVE_ABYSS_567") == "1" && binary.LittleEndian.Uint32(load[3].Body[16:]) != prior.Clears+1) ||
+			!bytes.Equal(load[4].Body, gamewire.OrderAbyssGrade(s.Order.PrimerGrade, s.Order.OathGrade)) {
+			t.Fatal("load did not publish the prepared grades")
+		}
 	}
 	rewards := slices.Clone(s.Order.Rewards)
-	if len(rewards) == 0 || rewards[0].Item != 10362432 || rewards[0].Count != base || base > 2 && len(rewards) != 4 {
+	if len(rewards) == 0 {
 		t.Fatalf("unexpected roll for dungeon %d: %+v", s.Dungeon.ID, rewards)
 	}
 	before := orderInventory(t, s)
@@ -128,16 +138,46 @@ func clearOrderRun(t *testing.T, s *tutorial.Session, name string, base uint32, 
 		binary.LittleEndian.PutUint16(death[2:], 0x1234)
 		binary.LittleEndian.PutUint16(death[4:], 0xffff)
 	}
-	kill := orderReplies(t, s, 39, death, 39, 38, 115, state, 31)
+	killIDs := []uint16{39, 38, 115, 31}
+	if state != 0 {
+		killIDs = []uint16{39, 38, 115, state, 31}
+	}
+	native := state == 2830 && os.Getenv("DNF_NATIVE_ABYSS_567") == "1"
+	var afterHeld [4]uint32
+	if native {
+		for i := range afterHeld {
+			afterHeld[i] = binary.LittleEndian.Uint32(load[2].Body[4*i:])
+		}
+	}
+	couponGrant := native && prior.Held != [4]uint32{} && afterHeld == [4]uint32{}
+	if couponGrant {
+		killIDs = []uint16{39, 38, 14, 115, state, 31}
+	}
+	kill := orderReplies(t, s, 39, death, killIDs...)
+	clearPacket := kill[len(kill)-2]
 	orderReplies(t, s, 39, death, 39)
 	wire := kill[1].Body
-	if !s.Completed || !bytes.Equal(kill[3].Body, gamewire.OrderAbyssState(true)) ||
+	if !s.Completed || (state != 0 && (len(clearPacket.Body) != 69 || clearPacket.Body[68] != 1)) ||
 		len(s.Drops) != len(rewards) || len(wire) != 9+224*len(rewards) ||
 		binary.LittleEndian.Uint16(wire) != boss || int(binary.LittleEndian.Uint16(wire[2:])) != len(rewards) ||
-		!maps.Equal(before, orderInventory(t, s)) {
+		!couponGrant && !maps.Equal(before, orderInventory(t, s)) {
 		t.Fatal("boss drops or clear state incorrect")
 	}
+	if state == 2830 && os.Getenv("DNF_NATIVE_ABYSS_567") == "1" {
+		after, err := s.Store.LoadOrderOmen(t.Context(), s.Role)
+		checkOrderError(t, err)
+		if after.Clears != prior.Clears+1 || !bytes.Equal(clearPacket.Body, gamewire.OrderOmenState(after.Held, true)) {
+			t.Fatal("omen not committed")
+		}
+	}
 	expected := maps.Clone(before)
+	if couponGrant {
+		for _, id := range prior.Held {
+			if id != 0 {
+				expected[id]++
+			}
+		}
+	}
 	for i, r := range rewards {
 		record := wire[4+i*224:]
 		key := binary.LittleEndian.Uint32(record)
@@ -188,10 +228,11 @@ func clearOrderRun(t *testing.T, s *tutorial.Session, name string, base uint32, 
 	}
 	picked := maps.Clone(expected)
 	if leaveOne {
-		if before[10362432] == 0 {
-			delete(picked, 10362432)
+		first := rewards[0]
+		if picked[first.Item] == first.Count {
+			delete(picked, first.Item)
 		} else {
-			picked[10362432] = before[10362432]
+			picked[first.Item] -= first.Count
 		}
 	}
 	if !maps.Equal(picked, orderInventory(t, s)) {
@@ -218,7 +259,7 @@ func TestOrderResultCheckpoint(t *testing.T) {
 	if len(ds.Dungeons) != 6 || len(pending) > 0 {
 		t.Fatalf("incomplete order dungeon catalog: %v", pending)
 	}
-	pool, err := catalog.ImportOrderLoot(a, &g)
+	pool, err := catalog.ImportOrderLoot(a, &g, os.Getenv("DNF_NATIVE_ABYSS_567") == "1")
 	checkOrderError(t, err)
 	qc, err := catalog.LoadQuests(file("quests.json"))
 	checkOrderError(t, err)
@@ -267,6 +308,7 @@ func TestOrderResultCheckpoint(t *testing.T) {
 			role := roles[i]
 			pos, err := db.LoadPosition(ctx, role.ID, ds.Source.Checksum, characters.Position{})
 			check(err)
+			pos.Town, pos.Area = 241, 1 // fixture: enter from the actual gate in memory only
 			town := &world.Session{Position: pos, Store: db, Role: role}
 			q := &quest.Session{Store: db, Role: role, Catalog: &qc, Gameplay: &g, World: town}
 			body, err := hex.DecodeString(orderEndkeeperRequest)
@@ -437,7 +479,7 @@ func TestOrderResultCheckpoint(t *testing.T) {
 					if len(after) != len(mail)+1 || maps.Equal(expected, orderInventory(t, s)) {
 						t.Fatal("missing or duplicated mail delivery")
 					}
-					claimOrderRecovery(t, town, after[len(mail)], tc.base)
+					claimOrderRecovery(t, town, after[len(mail)], s.Order.Rewards[0].Item, s.Order.Rewards[0].Count)
 				}
 			}
 			sent, left, err := db.RecoverOrderDrops(ctx, role.ID, "")

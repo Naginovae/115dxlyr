@@ -315,12 +315,24 @@ func run(c settings, launcher string) error {
 		if e != nil {
 			return e
 		}
+		defer a.Close()
 		a.SetPermanentItems(c.Permanent)
+		web.AvatarEquipment, e = catalog.NewPVFEquipmentLookup(a)
+		if e != nil {
+			return e
+		}
 		g, e := catalog.ImportGMGrowth(a)
 		if e == nil && (c.Build == "56.7.15.0" || c.Build == "56.0.21.0") {
 			web.Amplification, e = adminweb.GMAmplification(a)
 		}
-		a.Close()
+		if e == nil && c.Build == "56.7.15.0" && c.CNMail {
+			packages, packageErr := catalog.ImportGMPackages(a)
+			if packageErr != nil {
+				fmt.Fprintln(os.Stderr, "Native GM package disabled:", packageErr)
+			} else {
+				web.SpecialPackages = packages
+			}
+		}
 		if e != nil {
 			return e
 		}

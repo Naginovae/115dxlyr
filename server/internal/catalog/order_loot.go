@@ -33,6 +33,8 @@ type orderLootTables struct {
 // OrderLoot holds the validated CN compensation tables for the current cache.
 // Its immutable tables can be shared between sessions.
 type OrderLoot struct {
+	native          *nativeBoost
+	couponNative    *nativeBoost
 	source          orderLootSource
 	legendary, epic orderLootTables
 }
@@ -98,7 +100,7 @@ func (pool orderPool) pick(rnd OrdinaryRandom) (orderChoice, error) {
 // ImportOrderLoot validates the cached rule and resolves its physical items
 // against the same source as the rest of the dungeon. Commit the extra item
 // definitions only after all possible rolls have been checked.
-func ImportOrderLoot(a *pvf.Archive, g *Gameplay) (*OrderLoot, error) {
+func ImportOrderLoot(a *pvf.Archive, g *Gameplay, native567 ...bool) (*OrderLoot, error) {
 	if a == nil || g == nil || g.Source.Checksum != a.Snapshot().Checksum {
 		return nil, fmt.Errorf("abyss loot source mismatch")
 	}
@@ -220,6 +222,35 @@ func ImportOrderLoot(a *pvf.Archive, g *Gameplay) (*OrderLoot, error) {
 	for id, item := range extra {
 		g.Items[id] = item
 	}
+	// Nonzero notices/new reward tables remain opt-in. Existing physical coupons
+	// stay usable on the exact 56.7.15 source even when that option is disabled.
+	enableNative := len(native567) > 0 && native567[0]
+	enableCoupons := enableNative || len(native567) > 1 && native567[1]
+	if enableNative && a.Snapshot().Checksum != rewardBoost567Cache {
+		return nil, fmt.Errorf("native abyss 56.7.15 source mismatch")
+	}
+	if enableCoupons && a.Snapshot().Checksum == rewardBoost567Cache {
+		var definitions Gameplay
+		b, err := loadNativeBoost(&definitions)
+		if err != nil {
+			return nil, err
+		}
+		l.couponNative = b
+		if enableNative {
+			l.native = b
+			for id, it := range definitions.Items {
+				if _, ok := g.Items[id]; !ok {
+					g.Items[id] = it
+				}
+			}
+		} else {
+			for id := range b.couponLeafIDs() {
+				if _, ok := g.Items[id]; !ok {
+					g.Items[id] = definitions.Items[id]
+				}
+			}
+		}
+	}
 	return l, nil
 }
 
@@ -245,6 +276,12 @@ func (l *OrderLoot) Roll(d Dungeon, rnd OrdinaryRandom) (OrderLootRoll, error) {
 	}
 	if out.Boss == 0 || (d.ID == endkeeperDungeonID && out.Boss != l.source.ClearBoss) {
 		return OrderLootRoll{}, fmt.Errorf("abyss boss mismatch")
+	}
+	if l.native != nil {
+		if d.ID == endkeeperDungeonID {
+			out.AuxiliaryBoss = l.source.AuxiliaryBoss
+		}
+		return l.native.roll(d, rnd, out)
 	}
 	// 1.1.0 script caches do not contain the separate rewardboostinfo CTP
 	// files. Use the local reference server's PrepareBorder fallback only.

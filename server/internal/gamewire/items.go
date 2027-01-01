@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"sync/atomic"
+	"time"
 )
 
 type permanentPeriods map[uint32]struct{}
@@ -25,16 +26,22 @@ func SetPermanentItems(enabled bool, timed []uint32) {
 	permanentItemRecords.Store(&templates)
 }
 
-// Zero can make a client consult its own expired script. Renew the period
-// each time we deliver a timed template or an instance carrying a deadline.
+// A missing instance deadline can make the client consult an expired script.
+// Preserve explicit active deadlines before applying the local renewal policy.
 func applyItemPeriod(r *ItemRecord, template uint32) {
 	periods := permanentItemRecords.Load()
 	if periods == nil || template == 0 || template == math.MaxUint32 {
 		return
 	}
-	if _, timed := (*periods)[template]; timed || binary.LittleEndian.Uint32(r[56:60]) != 0 {
-		binary.LittleEndian.PutUint32(r[56:60], math.MaxInt32)
+	deadline := binary.LittleEndian.Uint32(r[56:60])
+	_, timed := (*periods)[template]
+	if !timed && (deadline == 0 || deadline == math.MaxUint32) {
+		return
 	}
+	if deadline > 0 && deadline <= math.MaxInt32 && int64(deadline) > time.Now().Unix() {
+		return
+	}
+	binary.LittleEndian.PutUint32(r[56:60], math.MaxInt32)
 }
 
 // Current CN fixed item record is 212 bytes (NOTI13 14572db27,
@@ -310,10 +317,10 @@ func appendSpaceRow(b []byte, space byte, row SpaceRow, extraGate bool) []byte {
 // **空间 + 物品表类型**(见 spaceCarriesAvatarBlocks),尾部 u32 的开关每个处理器不同
 // (见 appendSpaceRow)。所以**时装行(空间 1)在 NOTI13 与 NOTI14 里都是 224 字节**。
 type SpaceRow struct {
-	// AvatarLook belongs only to the compact worn-equipment prefix. The
-	// inventory template, growth state, and row extension stay unchanged.
-	AvatarLook uint32
-	Record     ItemRecord
+	// Only trusted imported rows may use the legacy compact-display fallback.
+	LegacyImported     bool
+	AvatarLookTemplate uint32 // compact body appearance link; never serialized over the raw item record
+	Record             ItemRecord
 	// CreatureLevel is emitted after both skill pages of actor_detail.
 	// Inventory notifications themselves use only the key in Record[6:10].
 	CreatureLevel byte

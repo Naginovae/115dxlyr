@@ -221,3 +221,24 @@ func OrderSettlementName(name string) ([]byte, error) {
 	binary.LittleEndian.PutUint32(b, uint32(n))
 	return b[:max(16, (4+n+3+7)&^7)], nil
 }
+
+// N2830/N2831 native Endkeeper layouts, matching the existing C# protocol
+// and 56.7.15 packet lengths. The state is frozen for the admitted run.
+func OrderOmenState(held [4]uint32, cleared bool) []byte {
+	b := OrderAbyssState(cleared)
+	for i, id := range held {
+		binary.LittleEndian.PutUint32(b[4*i:], id)
+		if id != 0 && !cleared {
+			b[16] = 4
+		}
+	}
+	return b
+}
+func OrderOmenCounter(held [4]uint32, count uint32) []byte {
+	b := make([]byte, 20)
+	for i, id := range held {
+		binary.LittleEndian.PutUint32(b[4*i:], id)
+	}
+	binary.LittleEndian.PutUint32(b[16:], count)
+	return b
+}

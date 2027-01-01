@@ -3,6 +3,7 @@ package gamewire
 import (
 	"encoding/binary"
 	"fmt"
+	"math"
 )
 
 type Destiny3Combat [16]byte
@@ -141,4 +142,54 @@ func DecodeDestiny3Choice(body []byte) ([4]uint32, error) {
 		words[i] = binary.LittleEndian.Uint32(body[4*i:])
 	}
 	return words, nil
+}
+
+// ApplyDestiny3Scalar567 is an explicit diagnostic option, not the default
+// native mode: the client may itself execute these profile effects. Never use
+// this to stack a second equivalent bonus in a validated native client.
+func ApplyDestiny3Scalar567(body []byte, combatPercent, speedPercent uint32) error {
+	if !IsEntry565ActorDetail(body) || combatPercent > 30 || speedPercent > 30 {
+		return fmt.Errorf("bad destiny III scalar projection")
+	}
+	const offset = actorDetail565CombatLengthOffset + 4
+	// All packed values are tenths. The source's speed stats use 10 native stat
+	// units per +1 percentage point (current relic +50 = +5%); wire x10.
+	scale := func(v uint64, max uint64) (uint64, error) {
+		v = (v*uint64(100+combatPercent) + 50) / 100
+		if v > max {
+			return 0, fmt.Errorf("destiny III attribute overflow")
+		}
+		return v, nil
+	}
+	hp, e := scale(uint64(binary.LittleEndian.Uint32(body[offset:])), math.MaxUint32)
+	if e != nil {
+		return e
+	}
+	mp, e := scale(uint64(binary.LittleEndian.Uint32(body[offset+4:])), math.MaxUint32)
+	if e != nil {
+		return e
+	}
+	pa, e := scale(uint64(binary.LittleEndian.Uint16(body[offset+8:])), math.MaxUint16)
+	if e != nil {
+		return e
+	}
+	ma, e := scale(uint64(binary.LittleEndian.Uint16(body[offset+12:])), math.MaxUint16)
+	if e != nil {
+		return e
+	}
+	add := uint64(speedPercent) * 100
+	ms := uint64(binary.LittleEndian.Uint32(body[offset+70:])) + add
+	as := uint64(binary.LittleEndian.Uint16(body[offset+74:])) + add
+	cs := uint64(binary.LittleEndian.Uint16(body[offset+76:])) + add
+	if ms > math.MaxUint32 || as > math.MaxUint16 || cs > math.MaxUint16 {
+		return fmt.Errorf("destiny III speed overflow")
+	}
+	binary.LittleEndian.PutUint32(body[offset:], uint32(hp))
+	binary.LittleEndian.PutUint32(body[offset+4:], uint32(mp))
+	binary.LittleEndian.PutUint16(body[offset+8:], uint16(pa))
+	binary.LittleEndian.PutUint16(body[offset+12:], uint16(ma))
+	binary.LittleEndian.PutUint32(body[offset+70:], uint32(ms))
+	binary.LittleEndian.PutUint16(body[offset+74:], uint16(as))
+	binary.LittleEndian.PutUint16(body[offset+76:], uint16(cs))
+	return nil
 }

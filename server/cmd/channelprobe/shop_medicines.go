@@ -51,6 +51,7 @@ func loadShopMedicines(a *pvf.Archive, shop catalog.CeraShop) (shopMedicines, er
 			return m, fmt.Errorf("shop medicine effect %d: %w", p.ItemID, err)
 		}
 	}
+	m.fatigue.Resolve = catalog.NewFatiguePotionResolver(a)
 	return m, nil
 }
 
@@ -68,7 +69,7 @@ func (m shopMedicines) checkPurchase(id uint32) error {
 	return nil
 }
 
-func (m shopMedicines) use44(s *characters.Store, role int64, p []byte, dungeon bool, state *medicineSession, seq uint16, now time.Time) ([]entryPacket, uint16, uint16, error) {
+func (m shopMedicines) use44(s *characters.Store, role int64, p []byte, dungeon bool, state *medicineSession, seq uint16, now time.Time, use ...characters.NightmareRecoveryUse) ([]entryPacket, uint16, uint16, error) {
 	if len(p) != 16 || p[2] != 0 || p[15] != 0 || binary.LittleEndian.Uint32(p[11:]) != 0 {
 		return nil, 0, 0, fmt.Errorf("invalid medicine request")
 	}
@@ -91,7 +92,7 @@ func (m shopMedicines) use44(s *characters.Store, role int64, p []byte, dungeon 
 	if fatigue, ok := m.fatigue.Items[id]; ok {
 		item, used, limit, err = s.UseFatiguePotion(context.Background(), role, slot, fatigue, dungeon, now)
 	} else if rule.Template != 0 {
-		item, err = s.UseShopMedicine(context.Background(), role, slot, rule, now)
+		item, err = s.UseShopMedicine(context.Background(), role, slot, rule, now, use...)
 	} else {
 		return nil, 0, 0, catalog.ErrUnsupportedMedicine
 	}
@@ -138,7 +139,15 @@ func shopMedicineRefusal44(p []byte) []byte {
 
 // CN56 appends the single-use count at offset 63 and pads the result to
 // 80 bytes. Keep the CN55 decoder strict for the shared, no-target payload.
-func (m shopMedicines) use507(s *characters.Store, role int64, p []byte, fallback catalog.FatiguePotions, dungeon bool) ([]entryPacket, uint16, uint16, error) {
+func (m shopMedicines) use507(s *characters.Store, role int64, p []byte, fallback catalog.FatiguePotions, dungeon bool, operationKey ...string) ([]entryPacket, uint16, uint16, error) {
+	return m.use507At(s, role, p, fallback, dungeon, time.Now(), operationKey...)
+}
+func (m shopMedicines) use507At(s *characters.Store, role int64, p []byte, fallback catalog.FatiguePotions, dungeon bool, now time.Time, operationKey ...string) ([]entryPacket, uint16, uint16, error) {
+	var key string
+	if len(operationKey) > 0 {
+		key = operationKey[0]
+	}
+	identity := append([]byte(nil), p...)
 	cn56 := len(p) == 80
 	if cn56 {
 		if p[63] != 1 || binary.LittleEndian.Uint64(p[64:]) != 0 || binary.LittleEndian.Uint64(p[72:]) != 0 {
@@ -146,11 +155,7 @@ func (m shopMedicines) use507(s *characters.Store, role int64, p []byte, fallbac
 		}
 		p = append(append([]byte(nil), p[:63]...), 0)
 	}
-	rules := m.fatigue
-	if len(fallback.Items) > 0 {
-		rules = fallback
-	}
-	packets, used, limit, err := useFatiguePotion55(s, role, p, rules, dungeon)
+	packets, used, limit, err := useFatiguePotion55Once(s, role, p, m.fatigue, dungeon, now, key, identity, fallback)
 	if err == nil && cn56 {
 		// Acknowledge one consumed item before sending the absolute count.
 		packets[0].Body = append(packets[0].Body, 1, 0, 0, 0, 0, 0, 0, 0)

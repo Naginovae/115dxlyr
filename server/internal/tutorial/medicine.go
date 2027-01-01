@@ -51,6 +51,9 @@ func (s *Session) UseStackable(p []byte) ([]Packet, error) {
 	if s.Store == nil || s.Gameplay == nil || s.Role == 0 || s.Active && !s.Loaded || len(p) != 16 || p[15] != 0 || p[2] != 0 {
 		return nil, fmt.Errorf("invalid consumable request")
 	}
+	if s.NightmareRecovery != nil && (!s.Active || !s.Loaded || s.PlayerDead()) {
+		return nil, fmt.Errorf("nightmare recovery outside living active attempt")
+	}
 	slot := binary.LittleEndian.Uint16(p)
 	id := binary.LittleEndian.Uint32(p[7:])
 	def, ok := s.Gameplay.Items[id]
@@ -59,7 +62,16 @@ func (s *Session) UseStackable(p []byte) ([]Packet, error) {
 	if !ok || !def.Stackable || def.Kind != "[waste]" || id == catalog.RoadReturnCoupon {
 		return nil, fmt.Errorf("unresolved consumable")
 	}
-	item, e := s.Store.ConsumeStackable(context.Background(), s.Role, slot, id)
+	var uses []characters.NightmareRecoveryUse
+	if s.NightmareRecovery != nil && s.Active && s.Loaded && !s.PlayerDead() {
+		recovery, known := catalog.NightmareRecovery(def.Source)
+		if recovery || !known {
+			u := *s.NightmareRecovery
+			u.Unknown = !known
+			uses = append(uses, u)
+		}
+	}
+	item, e := s.Store.ConsumeStackable(context.Background(), s.Role, slot, id, uses...)
 	if e != nil {
 		return nil, e
 	}

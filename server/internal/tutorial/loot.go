@@ -38,7 +38,26 @@ func (s *Session) AllocateSceneDrop() (uint32, uint16, error) {
 	return object, slot, nil
 }
 
-func (s *Session) DeathPackets(entity uint16, request, empty []byte) ([]Packet, error) {
+func (s *Session) DeathPackets(entity uint16, request, empty []byte) (packets []Packet, err error) {
+	if s.Dungeon.SeaRoute567() {
+		// A response is not sent until all rewards/experience preparation
+		// succeeds. A failed attempt must not leave phantom ground objects.
+		dropStart, sceneStart := s.NextDrop, s.NextSceneSlot
+		floor := dropStart
+		if floor == 0 {
+			floor = 8192
+		}
+		defer func() {
+			if err != nil {
+				for key := range s.Drops {
+					if key >= floor {
+						delete(s.Drops, key)
+					}
+				}
+				s.NextDrop, s.NextSceneSlot = dropStart, sceneStart
+			}
+		}()
+	}
 	if s.Order != nil {
 		return s.orderDeath(entity, empty)
 	}
@@ -71,6 +90,29 @@ func (s *Session) DeathPackets(entity uint16, request, empty []byte) ([]Packet, 
 			}
 			if e != nil {
 				return nil, e
+			}
+			if s.Dungeon.SeaRoute567() && !s.Completed {
+				special, e := s.Dungeon.SeaGroundRewards567(m, def, s.dropRandom)
+				if e != nil {
+					return nil, e
+				}
+				for _, reward := range special {
+					item := reward.Item
+					object, sceneSlot, e := s.AllocateSceneDrop()
+					if e != nil {
+						return nil, e
+					}
+					if s.Drops == nil {
+						s.Drops = map[uint32]Drop{}
+					}
+					drop := Drop{Map: s.Room.ID, Template: item.ID, Count: reward.Count, SceneSlot: sceneSlot, Definition: &item}
+					row := gamewire.EquipmentRecord(sceneSlot, item.ID, item.Durability)
+					if item.Stackable {
+						binary.LittleEndian.PutUint32(row[6:], reward.Count)
+					}
+					s.Drops[object] = drop
+					scene = append(scene, gamewire.SceneItem{Object: object, Owner: s.Actor, Record: row})
+				}
 			}
 			for _, reward := range rewards {
 				if reward.Item != 0 {
@@ -140,7 +182,7 @@ func (s *Session) DeathPackets(entity uint16, request, empty []byte) ([]Packet, 
 			xpPacket = gamewire.ExperiencePoints(s.Gameplay.Level(total), total, points)
 		}
 	}
-	packets := []Packet{{"tutorial_death_ack", 1, 39, []byte{1}}, {"tutorial_scene_entity_retired", 0, 38, body}}
+	packets = []Packet{{"tutorial_death_ack", 1, 39, []byte{1}}, {"tutorial_scene_entity_retired", 0, 38, body}}
 	if xpPacket != nil {
 		packets = append(packets, Packet{"monster_experience", 0, 37, xpPacket})
 	}

@@ -27,6 +27,12 @@ func (s *Store) CollectStackableCount(ctx context.Context, role int64, origin st
 		return nil, err
 	}
 	defer tx.Rollback()
+	if rows, shared, e := sharedMaterialPickup(ctx, tx, role, origin, template, count); shared || e != nil {
+		if e != nil {
+			return nil, e
+		}
+		return rows, tx.Commit()
+	}
 	var first Item
 	err = tx.QueryRowContext(ctx, "SELECT slot,template FROM stackable_pickups WHERE origin=? AND character_id=?", origin, role).Scan(&first.Slot, &first.Template)
 	if err == nil {

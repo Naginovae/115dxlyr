@@ -41,6 +41,9 @@ func (a MailAttachment) CanGrow() bool {
 }
 
 func (a MailAttachment) validGrowth() bool {
+	if a.migrated {
+		return a.Equipment && a.Count == 1 && (a.IsAvatarAttachment() || !a.Avatar && a.Space == 0) && binary.LittleEndian.Uint32(a.migratedState[2:6]) == a.Template && binary.LittleEndian.Uint16(a.migratedState[11:13]) == a.Durability
+	}
 	if !a.hasGrowth() {
 		return true
 	}
@@ -72,6 +75,11 @@ func (a MailAttachment) WithGrowth(level, option byte, value uint16) (MailAttach
 // A zero enhancement level can still have a selected amplification attribute.
 func (a MailAttachment) EquipmentItem(slot uint16) Item {
 	it := Item{Slot: slot, Template: a.Template, Durability: a.Durability}
+	if a.migrated {
+		it.State = append([]byte(nil), a.migratedState[:]...)
+		binary.LittleEndian.PutUint16(it.State, slot)
+		return it
+	}
 	if a.hasGrowth() {
 		it.State = make([]byte, 212)
 		binary.LittleEndian.PutUint16(it.State, slot)
@@ -84,7 +92,14 @@ func (a MailAttachment) EquipmentItem(slot uint16) Item {
 	return it
 }
 
-func placeMailedEquipment(ctx context.Context, tx *sql.Tx, role int64, a MailAttachment, origin string, used map[uint32]bool) error {
+func (s *Store) placeMailedEquipment(ctx context.Context, tx *sql.Tx, role int64, a MailAttachment, origin string, used map[uint32]bool) error {
+	if a.IsAvatarAttachment() {
+		_, e := placeMailedAvatar(ctx, tx, role, a, origin)
+		return e
+	}
+	if s.OddInventoryEnabled() && a.Kind == "[odd]" {
+		return s.placeMailedOdd(ctx, tx, role, a, origin)
+	}
 	it, err := placeEquipment(ctx, tx, role, a.Template, a.Durability, origin, used)
 	if err != nil {
 		return err
@@ -93,7 +108,7 @@ func placeMailedEquipment(ctx context.Context, tx *sql.Tx, role int64, a MailAtt
 }
 
 func (a MailAttachment) saveGrowth(ctx context.Context, tx *sql.Tx, role int64, it Item) error {
-	if !a.hasGrowth() {
+	if !a.hasGrowth() && !a.migrated {
 		return nil
 	}
 	state := a.EquipmentItem(it.Slot).State
@@ -110,6 +125,10 @@ func ResolveV5Gifts(a *pvf.Archive, gifts []V5Gift, level byte, magic bool) ([]M
 	amp, err := catalog.ImportAmplification(a)
 	if err != nil {
 		return nil, fmt.Errorf("读取增幅和物品脚本失败: %w", err)
+	}
+	avatarLookup, err := catalog.NewPVFEquipmentLookup(a)
+	if err != nil {
+		return nil, err
 	}
 	option := byte(v5Physical)
 	if magic {
@@ -138,8 +157,17 @@ func ResolveV5Gifts(a *pvf.Archive, gifts []V5Gift, level byte, magic bool) ([]M
 				}
 				att.Durability = uint16(d[0].Value)
 			}
-			if att.Kind == "[aurora avatar]" {
+			if _, avatar := AvatarPartKind(att.Kind); avatar {
 				att.Avatar, att.Space = true, 1
+				item, ok := avatarLookup.Item(att.Template)
+				if !ok {
+					return nil, fmt.Errorf("missing avatar definition")
+				}
+				option, e := avatarLookup.DefaultAvatarOption(item)
+				if e != nil {
+					return nil, e
+				}
+				att.Durability = option
 			} else if IsCreatureKind(att.Kind) {
 				att.Space = CreatureSpace
 			}
@@ -188,8 +216,8 @@ func validV5Attachment(a MailAttachment) bool {
 	if a.Template <= 2 || a.Template == math.MaxUint32 || a.Kind == "" || a.Slot != 0 || a.Price != 0 || !a.validGrowth() {
 		return false
 	}
-	if a.Avatar {
-		return a.Equipment && a.Space == 1 && a.Kind == "[aurora avatar]" && a.Count == 1
+	if a.Avatar || a.IsAvatarAttachment() {
+		return a.IsAvatarAttachment() && a.Count == 1 && !a.hasGrowth()
 	}
 	if IsCreatureKind(a.Kind) {
 		return a.Equipment && a.Space == CreatureSpace && a.Count == 1 && a.StackLimit == 0 && !a.hasGrowth() && SupportedCreature(a.Template, a.Kind)
@@ -231,7 +259,7 @@ func (s *Store) DeliverV5Gifts(ctx context.Context, role int64, batch string, at
 			return V5Delivery{}, fmt.Errorf("无效毕业礼附件 %d", a.Template)
 		}
 		switch {
-		case a.Avatar:
+		case a.IsAvatarAttachment():
 			d.Auras++
 		case a.Kind == "[creature]":
 			d.Pets++
@@ -282,8 +310,8 @@ func (s *Store) DeliverV5Gifts(ctx context.Context, role int64, batch string, at
 			}
 			continue
 		}
-		if a.Avatar {
-			if _, err = placeAvatar(ctx, tx, role, a.Template, origin); err != nil {
+		if a.IsAvatarAttachment() {
+			if _, err = placeMailedAvatar(ctx, tx, role, a, origin); err != nil {
 				return V5Delivery{}, fmt.Errorf("光环无法放入装扮栏: %w", err)
 			}
 			continue

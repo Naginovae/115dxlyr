@@ -41,21 +41,44 @@ func sharedSlotCN(template uint32) uint16 {
 // mapping also lets offline tools use the same routing on subsequent opens.
 func (s *Store) openSharedMaterialsCN(ctx context.Context) error {
 	for _, q := range []string{
+		sharedMaterialSchema,
 		`CREATE TABLE IF NOT EXISTS stackable_items(character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(character_id,slot))`,
 		`CREATE TABLE IF NOT EXISTS shared_material_slots_cn(template INTEGER PRIMARY KEY,slot INTEGER UNIQUE NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS account_materials_cn(account TEXT NOT NULL,template INTEGER NOT NULL,
 			quantity INTEGER NOT NULL CHECK(quantity BETWEEN 0 AND 4294967295),PRIMARY KEY(account,template))`,
-		`CREATE VIEW IF NOT EXISTS carried_stacks_cn AS
+		`DROP VIEW IF EXISTS carried_stacks_cn`,
+		`CREATE VIEW carried_stacks_cn AS
 			SELECT character_id,slot,template,quantity FROM stackable_items
 			UNION ALL SELECT c.id,m.slot,b.template,b.quantity FROM characters c
 			JOIN account_materials_cn b ON b.account=c.account
-			JOIN shared_material_slots_cn m ON m.template=b.template WHERE b.quantity>0`,
+			JOIN shared_material_slots_cn m ON m.template=b.template WHERE b.quantity>0
+          AND NOT EXISTS(SELECT 1 FROM account_material_owner o WHERE o.account=c.account)
+          UNION ALL SELECT c.id,m.slot,b.template,b.quantity FROM characters c
+          JOIN account_material_owner o ON o.account=c.account
+          JOIN account_material_native b ON b.account=c.account
+          JOIN shared_material_slots_cn m ON m.template=b.template WHERE b.quantity>0`,
 	} {
 		if _, err := s.db.ExecContext(ctx, q); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// ConfigureNativeMaterialSlotsCN makes the upstream planner address the same
+// migrated accounts without creating or importing a second ledger.
+func (s *Store) ConfigureNativeMaterialSlotsCN(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for i, template := range sharedMaterialIDsCN {
+		if _, err = tx.ExecContext(ctx, "INSERT INTO shared_material_slots_cn(template,slot) VALUES(?,?) ON CONFLICT(template) DO UPDATE SET slot=excluded.slot", template, FirstSharedMaterialSlotCN+i); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // EnableSharedMaterialsCN migrates only actual carried stacks. The source rows
@@ -82,15 +105,15 @@ func (s *Store) EnableSharedMaterialsCN(ctx context.Context) error {
 		`INSERT INTO material_migration_cn(account,character_id,slot,template,quantity)
 			SELECT c.account,i.character_id,i.slot,i.template,i.quantity FROM stackable_items i
 			JOIN characters c ON c.id=i.character_id JOIN shared_material_slots_cn m ON m.template=i.template
-			WHERE c.account NOT LIKE 'deleted:%'`,
+			WHERE c.account NOT LIKE 'deleted:%' AND NOT EXISTS(SELECT 1 FROM account_material_owner o WHERE o.account=c.account)`,
 		`INSERT INTO account_materials_cn(account,template,quantity)
 			SELECT c.account,i.template,sum(i.quantity) FROM stackable_items i
 			JOIN characters c ON c.id=i.character_id JOIN shared_material_slots_cn m ON m.template=i.template
-			WHERE c.account NOT LIKE 'deleted:%'
+			WHERE c.account NOT LIKE 'deleted:%' AND NOT EXISTS(SELECT 1 FROM account_material_owner o WHERE o.account=c.account)
 			GROUP BY c.account,i.template
 			ON CONFLICT(account,template) DO UPDATE SET quantity=account_materials_cn.quantity+excluded.quantity`,
 		`DELETE FROM stackable_items WHERE template IN (SELECT template FROM shared_material_slots_cn)
-			AND character_id IN (SELECT id FROM characters WHERE account NOT LIKE 'deleted:%')`,
+			AND character_id IN (SELECT id FROM characters WHERE account NOT LIKE 'deleted:%' AND NOT EXISTS(SELECT 1 FROM account_material_owner o WHERE o.account=characters.account))`,
 	} {
 		if _, err = tx.ExecContext(ctx, q); err != nil {
 			return fmt.Errorf("migrate CN shared materials: %w", err)
@@ -114,6 +137,18 @@ func (s *Store) ReconcileSharedMaterialsCN(ctx context.Context, role int64) erro
 
 func (s *Store) SharedMaterialsCN(ctx context.Context, role int64) (MaterialBalancesCN, error) {
 	var out MaterialBalancesCN
+	native, _, err := s.SharedMaterialRows(ctx, role)
+	if err != nil {
+		return out, err
+	}
+	if len(native) > 0 {
+		for _, item := range native {
+			if slot := sharedSlotCN(item.Template); slot != 0 {
+				out[slot-FirstSharedMaterialSlotCN] = item.Quantity
+			}
+		}
+		return out, nil
+	}
 	rows, err := s.db.QueryContext(ctx, `SELECT template,quantity FROM account_materials_cn
 		WHERE account=(SELECT account FROM characters WHERE id=?)`, role)
 	if err != nil {
@@ -163,6 +198,12 @@ func sharedBalanceCN(ctx context.Context, tx *sql.Tx, role int64, template uint3
 		return Item{}, false, nil
 	}
 	item := Item{Slot: slot, Template: template}
+	if account, active, e := sharedMaterialAccount(ctx, tx, role); e != nil {
+		return item, false, e
+	} else if active {
+		item.Quantity, e = sharedMaterialBalance(ctx, tx, account, template)
+		return item, true, e
+	}
 	err := tx.QueryRowContext(ctx, `SELECT COALESCE(b.quantity,0) FROM shared_material_slots_cn m
 		LEFT JOIN account_materials_cn b ON b.template=m.template AND b.account=(SELECT account FROM characters WHERE id=?)
 		WHERE m.template=? AND m.slot=?`, role, template, slot).Scan(&item.Quantity)
@@ -173,6 +214,11 @@ func sharedBalanceCN(ctx context.Context, tx *sql.Tx, role int64, template uint3
 }
 
 func creditSharedCN(ctx context.Context, tx *sql.Tx, role int64, template, count uint32) (Item, bool, error) {
+	if count > 0 {
+		if item, active, e := sharedMaterialDelta(ctx, tx, role, template, int64(count)); active || e != nil {
+			return item, active, e
+		}
+	}
 	item, ok, err := sharedBalanceCN(ctx, tx, role, template)
 	if !ok || err != nil {
 		return item, ok, err
@@ -192,6 +238,9 @@ func creditSharedCN(ctx context.Context, tx *sql.Tx, role int64, template, count
 func debitSharedCN(ctx context.Context, tx *sql.Tx, role int64, slot uint16, template, count uint32) (Item, error) {
 	if !MatchesSharedMaterialCN(slot, template) || count == 0 {
 		return Item{}, ErrInsufficientStack
+	}
+	if item, active, e := sharedMaterialDelta(ctx, tx, role, template, -int64(count)); active || e != nil {
+		return item, e
 	}
 	item := Item{Slot: slot, Template: template}
 	err := tx.QueryRowContext(ctx, `UPDATE account_materials_cn SET quantity=quantity-?

@@ -60,6 +60,16 @@ func TestDestiny3Rewards(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rows, err := textSingleBlock(main, "archangels blessing")
+	if err != nil || len(rows) != 8*9 {
+		t.Fatal("missing blessing table", err)
+	}
+	for off := 0; off < len(rows); off += 9 {
+		b := r.Blessing[rows[off+1].Value]
+		if b.Name != rows[off].Text || b.Effect != rows[off+7].Value || b.Mode != rows[off+8].Value || b.Title != rows[off+2].Reference || b.Explain != rows[off+3].Reference || b.Tooltip != rows[off+4].Reference {
+			t.Fatalf("blessing source columns lost: %+v", b)
+		}
+	}
 	load := func(id uint32, _ string) (Item, error) { return r.Items[id], nil }
 	for _, tc := range []struct {
 		tag   string

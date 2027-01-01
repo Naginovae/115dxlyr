@@ -32,6 +32,7 @@ func TestEquipmentSlotFlagsCNEntryAndRefresh(t *testing.T) {
 			{16, 1, 0, 0}, {19, 1, 3, 0}, {32, 0, 0, 1}, {51, 1, 3, 1}, {0xff, 1, 3, 1},
 		} {
 			want := bytes.Clone(body)
+			want[19] = (tc.flags & 8) >> 3
 			want[20], want[358], want[21] = tc.earring, tc.extra, tc.creatureAppearance
 			if err := SetActorDetailEquipmentSlots565(body, tc.flags); err != nil || !bytes.Equal(body, want) {
 				t.Fatalf("incorrect equipment slot projection for %02x: %v", tc.flags, err)

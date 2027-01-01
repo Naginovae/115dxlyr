@@ -296,6 +296,10 @@ func (s *Store) SettleConquest(ctx context.Context, role int64, run string, item
 	if err != nil {
 		return nil, false, err
 	}
+	if rule.Content == conquestChallenge {
+		// No challenge clear can consume a scarce monthly ranking prize.
+		return nil, false, tx.Commit()
+	}
 	_, remaining, err := conquestCounts(ctx, tx, role, rule, period)
 	if err != nil {
 		return nil, false, err

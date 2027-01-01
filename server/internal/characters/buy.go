@@ -1,9 +1,12 @@
 package characters
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"dnflocal/internal/catalog"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 )
 
@@ -105,6 +108,60 @@ func (s *Store) buyItem(ctx context.Context, role int64, origin string, r BuyReq
 		return out, 0, e
 	}
 	defer tx.Rollback()
+	var sharedAccount string
+	var sharedPayload []byte
+	var sharedActive bool
+	// A shared currency purchase receipt is keyed to the authenticated role
+	// and connection command sequence. Replayed C21 cannot debit again.
+	sharedCandidate := false
+	if _, ok := catalog.SharedMaterialSlot(r.Template); ok {
+		sharedCandidate = true
+	}
+	for _, v := range materials {
+		if _, ok := catalog.SharedMaterialSlot(v.Template); ok {
+			sharedCandidate = true
+		}
+	}
+	if sharedCandidate {
+		sharedAccount, sharedActive, e = sharedMaterialAccount(ctx, tx, role)
+		if e != nil {
+			return out, 0, e
+		}
+		if sharedActive {
+			if origin == "" || len(origin) > 180 {
+				return out, 0, fmt.Errorf("shared purchase identity missing")
+			}
+			sharedPayload, e = json.Marshal(struct {
+				R          BuyRequest
+				Price      uint32
+				Durability uint16
+				Stackable  bool
+				Limit      uint32
+				Min, Max   uint16
+				Materials  []catalog.QuestMaterial
+				Quota      *SeasonQuota567
+			}{r, unitPrice, durability, stackable, stackLimit, slotMin, slotMax, materials, quota})
+			if e != nil {
+				return out, 0, e
+			}
+			var prior []byte
+			var result string
+			var balance uint32
+			e = tx.QueryRowContext(ctx, "SELECT payload,result,gold FROM account_material_buy_receipt WHERE account=? AND character_id=? AND origin=?", sharedAccount, role, origin).Scan(&prior, &result, &balance)
+			if e == nil {
+				if !bytes.Equal(prior, sharedPayload) {
+					return out, 0, fmt.Errorf("shared purchase replay conflict")
+				}
+				if e = json.Unmarshal([]byte(result), &out); e != nil {
+					return out, 0, e
+				}
+				return out, balance, tx.Commit()
+			}
+			if e != sql.ErrNoRows {
+				return out, 0, e
+			}
+		}
+	}
 	if quota != nil {
 		if e = quota.reserveUnits(ctx, tx, role, r.Quantity); e != nil {
 			return out, 0, e
@@ -119,6 +176,12 @@ func (s *Store) buyItem(ctx context.Context, role int64, origin string, r BuyReq
 		need := uint64(cost.Amount) * uint64(r.Quantity)
 		if need > uint64(^uint32(0)) {
 			return out, 0, fmt.Errorf("material cost overflow")
+		}
+		if _, shared, err := sharedMaterialDelta(ctx, tx, role, cost.Template, -int64(need)); shared || err != nil {
+			if err != nil {
+				return out, 0, err
+			}
+			continue
 		}
 		rows, e := tx.QueryContext(ctx, "SELECT slot,quantity FROM carried_stacks_cn WHERE character_id=? AND template=? ORDER BY slot", role, cost.Template)
 		if e != nil {
@@ -203,6 +266,15 @@ func (s *Store) buyItem(ctx context.Context, role int64, origin string, r BuyReq
 	var balance uint64
 	if e = tx.QueryRowContext(ctx, "SELECT gold FROM wallets WHERE character_id=?", role).Scan(&balance); e != nil {
 		return out, 0, e
+	}
+	if sharedActive {
+		raw, e := json.Marshal(out)
+		if e != nil {
+			return out, 0, e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO account_material_buy_receipt VALUES(?,?,?,?,?,?)", sharedAccount, role, origin, sharedPayload, string(raw), balance); e != nil {
+			return out, 0, e
+		}
 	}
 	return out, uint32(balance), tx.Commit()
 }

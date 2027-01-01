@@ -34,7 +34,7 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 			return nil, fmt.Errorf("invalid creature detail at slot %d", slot)
 		}
 		seen[slot] = true
-		if row.SuppressBlocks || !row.TableTypeAtMostEleven && (len(row.BlockA) != 0 || len(row.BlockB) != 0 || row.Extension != 0 || row.AvatarLook != 0) {
+		if row.SuppressBlocks || !row.TableTypeAtMostEleven && (len(row.BlockA) != 0 || len(row.BlockB) != 0 || row.Extension != 0 || row.AvatarLookTemplate != 0) {
 			return nil, fmt.Errorf("unsupported equipment detail extensions for slot %d", slot)
 		}
 		for i, value := range r {
@@ -48,6 +48,12 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 				(i == 123 && value == 0x80 || i == 187 && value == 0x02) {
 				continue
 			}
+			// The full NOTI14 row and item_growth still contain the original bytes.
+			// For migrated gear only, these audited legacy fields lack a compact
+			// 56.7 display mapping. Do not abort the complete worn snapshot.
+			if row.LegacyImported && !creature && !row.TableTypeAtMostEleven && legacyCompactDisplayField(slot, i) {
+				continue
+			}
 			if value != 0 {
 				return nil, fmt.Errorf("equipment detail slot %d has unmodelled record field +%x", slot, i)
 			}
@@ -57,8 +63,10 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 		head := make([]byte, 40)
 		head[0] = byte(slot)
 		copy(head[1:12], r[2:13])
-		binary.LittleEndian.PutUint32(head[24:28], row.AvatarLook)
 		binary.LittleEndian.PutUint32(head[28:32], row.Extension)
+		if row.TableTypeAtMostEleven && slot < 12 {
+			binary.LittleEndian.PutUint32(head[24:28], row.AvatarLookTemplate)
+		}
 		if err := ProjectWornPrefix(r, head); err != nil {
 			return nil, fmt.Errorf("equipment detail slot %d growth prefix: %w", slot, err)
 		}
@@ -102,6 +110,17 @@ func EquipmentDetailSection(rows []SpaceRow) ([]byte, error) {
 		tail := make([]byte, 85)
 		tail[0] = r[0x57]
 		tail[6] = r[0x5d]
+		// Native 56.7.15 N2 mode1 reader reconstructs raw item bytes at
+		// rbp+270: 1454cbcec/cbf1 maps the byte read at 1454cba42/47 to
+		// raw+c5; 1454cbd0b/bd10 maps the byte read at 1454cba6c/71 to
+		// raw+cb. The final u32 read at 1454cba88/8f maps to raw+d0.
+		// Both intervening length-prefixed blocks remain empty (four
+		// bytes each), so the final 85-byte tail has exact offsets
+		// 67, 76 and 81:85 respectively. Preserve the real saved values,
+		// never synthesize a status, refinement degree or imprint.
+		tail[67] = r[0xc5]
+		tail[76] = r[0xcb]
+		copy(tail[81:85], r[0xd0:0xd4])
 		b = append(b, tail...)
 	}
 	return append(b, make([]byte, 14)...), nil

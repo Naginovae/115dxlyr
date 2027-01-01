@@ -14,8 +14,13 @@ import (
 
 // Key by the channel type of the server connection, never by client input.
 type conquestCourse struct {
-	rule catalog.Conquest
-	loot *catalog.ConquestLoot
+	dream                *catalog.DreamTowerRules567
+	ember                *catalog.EmberRules567
+	rule                 catalog.Conquest
+	loot                 *catalog.ConquestLoot
+	worldBoss            *catalog.WorldBossRule
+	nightmareNative      bool
+	nightmareDynamicFame *nightmareDynamicFame567
 }
 type conquestDirectory map[uint32]*conquestCourse
 
@@ -30,14 +35,14 @@ func loadConquests(a *pvf.Archive) (conquestDirectory, error) {
 			issues = append(issues, fmt.Errorf("conquest %d missing rules, maps or reward pool", content))
 			continue
 		}
-		out[typ] = &conquestCourse{rule, pools[content]}
+		out[typ] = &conquestCourse{rule: rule, loot: pools[content]}
 	}
 	return out, errors.Join(issues...)
 }
 
 func (d conquestDirectory) channels(base channel.Config, r *localRaidChannels) {
 	rows := base.LocalChannelRows()
-	for _, typ := range []uint32{101, 102, 103, 108, 109, 116, 117, 122} {
+	for _, typ := range []uint32{100, 101, 102, 103, 108, 109, 113, 116, 117, 122, 130} {
 		x := d[typ]
 		if x == nil || rows[typ] == 0 || r.enabled(typ) {
 			continue

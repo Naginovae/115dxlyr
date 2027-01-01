@@ -80,7 +80,7 @@ func TestConquestSharedRewardAndChallenge(t *testing.T) {
 	}
 	for i, a := range rules {
 		run := fmt.Sprintf("run-%d", i)
-		want := []byte{2, 1, 0, 1, 0}[i]
+		want := []byte{2, 1, 0, 1, 1}[i]
 		if _, r, err := s.ConquestRemaining(ctx, role, a, now); err != nil || r != want {
 			t.Fatal(i, r, err)
 		}
@@ -100,7 +100,7 @@ func TestConquestSharedRewardAndChallenge(t *testing.T) {
 			}
 		}
 		got, replay, err := s.SettleConquest(ctx, role, run, items)
-		if err != nil || replay || want == 0 && got != nil || want > 0 && !reflect.DeepEqual(got, items) {
+		if err != nil || replay || (a.Content == 32 || want == 0) && got != nil || a.Content != 32 && want > 0 && !reflect.DeepEqual(got, items) {
 			t.Fatal(i, got, replay, err)
 		}
 		again, replay, err := s.SettleConquest(ctx, role, run, nil)
@@ -115,7 +115,7 @@ func TestConquestSharedRewardAndChallenge(t *testing.T) {
 		t.Fatal(n, r, err)
 	}
 	mail, err := s.PendingCNMail(ctx, role, true)
-	if err != nil || len(mail) != 6 {
+	if err != nil || len(mail) != 4 {
 		t.Fatal(mail, err)
 	}
 	if err := s.ClaimCNMail(ctx, role, []uint64{mail[0].ID}, true); err != nil {
@@ -124,7 +124,7 @@ func TestConquestSharedRewardAndChallenge(t *testing.T) {
 	if result, replay, err := s.SettleConquest(ctx, role, "run-0", nil); err != nil || !replay || !reflect.DeepEqual(items, result) {
 		t.Fatal(result, replay, err)
 	}
-	if pending, err := s.PendingCNMail(ctx, role, true); err != nil || len(pending) != 5 {
+	if pending, err := s.PendingCNMail(ctx, role, true); err != nil || len(pending) != 3 {
 		t.Fatal(pending, err)
 	}
 }
@@ -191,7 +191,7 @@ func TestConquestZeroCostReopenAndEscrowRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 	now := time.Now()
-	rule := ConquestAdmission{Content: 32, CounterDungeon: 100004530}
+	rule := ConquestAdmission{Content: 31, CounterDungeon: 100004520, WeeklyEntries: 1, WeeklyRewards: 2}
 	if _, _, _, err := s.SpendFatigue(ctx, role.ID, "other", 8); err != nil {
 		t.Fatal(err)
 	}
@@ -212,7 +212,7 @@ func TestConquestZeroCostReopenAndEscrowRollback(t *testing.T) {
 	if _, _, err = s.SettleConquest(ctx, role.ID, "free", input); err == nil {
 		t.Fatal("failure on second attachment did not abort")
 	}
-	if _, r, err := s.ConquestRemaining(ctx, role.ID, rule, now); err != nil || r != 1 {
+	if _, r, err := s.ConquestRemaining(ctx, role.ID, rule, now); err != nil || r != 2 {
 		t.Fatal("quota lost", r, err)
 	}
 	if pending, err := s.Mails(ctx, role.ID); err != nil || len(pending) != 0 {
@@ -261,7 +261,7 @@ func TestConquestZeroCostReopenAndEscrowRollback(t *testing.T) {
 	if err = s.ClaimCNMail(ctx, role.ID, ids, true); err != nil {
 		t.Fatal(err)
 	}
-	if _, r, err := s.ConquestRemaining(ctx, other.ID, rule, now); err != nil || r != 1 {
+	if _, r, err := s.ConquestRemaining(ctx, other.ID, rule, now); err != nil || r != 2 {
 		t.Fatal("quota crossed characters", r, err)
 	}
 }
@@ -307,7 +307,7 @@ func TestConquestRealScriptMailRoundTrip(t *testing.T) {
 				items = append(items, MailAttachment{Template: d.Item, Count: d.Count, StackLimit: r.StackLimit, Equipment: !r.Stackable, Kind: r.Kind, Durability: r.Durability})
 			}
 			got, replay, err := s.SettleConquest(ctx, role, "cn", items)
-			if err != nil || replay || len(got) == 0 {
+			if err != nil || replay || content != 32 && len(got) == 0 || content == 32 && len(got) != 0 {
 				t.Fatal(got, replay, err)
 			}
 			pending, err := s.PendingCNMail(ctx, role, true)
@@ -321,8 +321,10 @@ func TestConquestRealScriptMailRoundTrip(t *testing.T) {
 				}
 				ids = append(ids, m.ID)
 			}
-			if err := s.ClaimCNMail(ctx, role, ids, true); err != nil {
-				t.Fatal(err)
+			if len(ids) > 0 {
+				if err := s.ClaimCNMail(ctx, role, ids, true); err != nil {
+					t.Fatal(err)
+				}
 			}
 		})
 	}

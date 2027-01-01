@@ -61,7 +61,11 @@ func TestDevilPurchase567(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	a, e := pvf.OpenScriptCache(filepath.Join(dir, "scripts.db"))
+	cache := os.Getenv("DNF_TEST_SCRIPT_CACHE")
+	if cache == "" {
+		cache = filepath.Join(dir, "scripts.db")
+	}
+	a, e := pvf.OpenScriptCache(cache)
 	check(e)
 	defer a.Close()
 	overlay, e := pvf.OpenScriptCache(filepath.Join(dir, "season-shop-56715.db"))

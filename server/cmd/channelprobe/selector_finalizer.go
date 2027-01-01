@@ -12,3 +12,14 @@ func consumeSelectorReturnFinalizer(pending *bool, command uint16, body []byte) 
 	*pending = false
 	return true
 }
+
+// A previous confirmed town activation followed by a successful actual
+// town/area change is equivalent evidence that the old selector was closed.
+// Keep the pending gate on unconfirmed, failed, same-area or unsafe moves.
+func completeSelectorReturnOnTownMove567(pending *bool, activated, safe, moved, accepted bool) bool {
+	if pending == nil || !*pending || !activated || !safe || !moved || !accepted {
+		return false
+	}
+	*pending = false
+	return true
+}

@@ -81,6 +81,17 @@
       </div>
     </section>
     <section data-panel="give" id="catalog" hidden>
+      <details id="native-package" hidden>
+        <summary>职业原生套餐与三槽管理</summary>
+        <div class="row">
+          <label>范围 <select id="native-scope"><option value="current">当前角色</option><option value="all">全部角色</option></select></label>
+          <label>内容 <select id="native-kind"><option value="both">BUFF称号 + 辟邪玉</option><option value="titles">BUFF称号（奶职额外觉醒）</option><option value="jades">辟邪玉（输出 / 固定奶 / 百分比奶）</option><option value="slots">解锁辅助装备 / 魔法石 / 耳环</option></select></label>
+          <button type="button" id="native-preview">预览发放</button>
+          <button type="button" id="native-send" disabled>确认执行</button>
+        </div>
+        <p class="hint">保留原生随机称号附魔和四词条玉属性。全部角色任一不符合或邮箱空间不足时整批取消。三槽管理保留其他标记。</p>
+        <pre id="native-result" class="hint native-result"></pre>
+      </details>
       <form id="item-search" class="row">
         <input id="item-query" type="text" maxlength="120" placeholder="物品名或 ID (回车搜索)" aria-label="物品名称或 ID" autocomplete="off">
         <label id="level-filter">Lv <input id="item-level" type="number" min="0" max="115" placeholder="等级" class="level-filter"></label>

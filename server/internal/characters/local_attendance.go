@@ -2,7 +2,9 @@ package characters
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -23,8 +25,9 @@ type honeyTier struct {
 }
 
 type LocalAttendancePlan struct {
-	Band       *LocalBandPlan `json:"-"`
-	Attendance struct {
+	LegacyMatching bool           `json:"-"`
+	Band           *LocalBandPlan `json:"-"`
+	Attendance     struct {
 		Edition, MailTitle string
 		Accumulate, Popup  bool
 		LevelLimit         byte
@@ -66,6 +69,8 @@ func DecodeLocalAttendance(raw []byte, items *sql.DB) (*LocalAttendancePlan, err
 	if err := json.Unmarshal(raw, &p); err != nil {
 		return nil, err
 	}
+	digest := sha256.Sum256(raw)
+	p.LegacyMatching = hex.EncodeToString(digest[:]) == matchingLegacyAttendanceSHA
 	a, h, w := &p.Attendance, &p.HoneyTime, &p.PeriodConnection
 	if items == nil || a.Edition == "" || !a.Accumulate || len(a.Days) == 0 || len(a.Days) > 28 ||
 		h.Edition == "" || h.AutoGet || len(h.Daily) != 2 || len(h.DailyLimitSeconds) != 2 ||
@@ -301,7 +306,9 @@ func (s *Store) OpenLocalAttendance(ctx context.Context) error {
 	}
 	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS local_attendance_565(
 		account TEXT PRIMARY KEY, profile TEXT NOT NULL);
-		CREATE TABLE IF NOT EXISTS local_attendance_clears_565(
+		CREATE TABLE IF NOT EXISTS local_attendance_legacy_import(account TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS local_attendance_legacy_receipt(account TEXT NOT NULL,claim_key TEXT NOT NULL,recipient INTEGER NOT NULL,PRIMARY KEY(account,claim_key));
+CREATE TABLE IF NOT EXISTS local_attendance_clears_565(
 			edition TEXT NOT NULL,role INTEGER NOT NULL,run TEXT NOT NULL,PRIMARY KEY(edition,role,run))`)
 	return err
 }
@@ -336,6 +343,9 @@ func (s *Store) UpdateLocalAttendance(ctx context.Context, p *LocalAttendancePla
 	st := &out.LocalAttendanceState
 	if err = json.Unmarshal([]byte(raw), &st); err != nil || st == nil || st.Through > to {
 		return out, errors.New("invalid or stale attendance state")
+	}
+	if err = restoreLegacyAttendance(ctx, tx, account, p, st, to); err != nil {
+		return out, err
 	}
 	d, h, w := &st.Daily, &st.Honey, &st.Weekly
 	a, b, c := &p.Attendance, &p.HoneyTime, &p.PeriodConnection
@@ -426,6 +436,13 @@ func (r *LocalAttendanceResult) deliver(ctx context.Context, tx *sql.Tx, role in
 	if c.replay {
 		var recipient int64
 		err := tx.QueryRowContext(ctx, "SELECT recipient_id FROM mail_text_v106 WHERE request_key=?", key+"0").Scan(&recipient)
+		if err == sql.ErrNoRows {
+			err = tx.QueryRowContext(ctx, "SELECT recipient FROM local_attendance_legacy_receipt WHERE account=? AND claim_key=?", account, c.key).Scan(&recipient)
+			if err == sql.ErrNoRows {
+				return nil
+			} // already claimed mask, no recoverable old envelope
+		}
+
 		if err != nil {
 			return err
 		}

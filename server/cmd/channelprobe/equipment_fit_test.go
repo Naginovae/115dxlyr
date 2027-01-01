@@ -46,3 +46,16 @@ func TestStage3AEquipmentSlotFit(t *testing.T) {
 		t.Fatal("unknown equipment kind must not pass equipment fit")
 	}
 }
+
+func TestNameDecorationUsesNativeSlot30(t *testing.T) {
+	item := catalog.Item{Kind: "[name tag]"}
+	if e := checkEquipmentSlotFit(item, true, 9, 30); e != nil {
+		t.Fatal(e)
+	}
+	if e := checkEquipmentSlotFit(item, false, 30, 9); e != nil {
+		t.Fatal(e)
+	}
+	if e := checkEquipmentSlotFit(item, true, 9, 31); e == nil {
+		t.Fatal("wrong decoration slot accepted")
+	}
+}

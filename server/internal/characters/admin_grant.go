@@ -78,6 +78,9 @@ func (s *Store) AdminGrant(ctx context.Context, key string, role int64, gifts []
 		if err != nil {
 			return "", err
 		}
+		if _, exact := AvatarPartKind(v.Kind); v.Avatar != exact || v.Stackable && exact {
+			return "", fmt.Errorf("invalid GM avatar kind")
+		}
 		seen[v.Template] = true
 		entry := receipt{Template: v.Template, Name: v.Name, Count: v.Count, Reinforcement: v.Reinforcement, AmplifyType: v.AmplifyType, AmplifyValue: v.AmplifyValue}
 		if IsCreatureKind(v.Kind) {
@@ -117,7 +120,7 @@ func (s *Store) AdminGrant(ctx context.Context, key string, role int64, gifts []
 				origin := fmt.Sprintf("gm:%s:%d:%d", key, v.Template, i)
 				var item Item
 				if v.Avatar {
-					item, err = placeAvatar(ctx, tx, role, v.Template, origin)
+					item, err = placeMailedAvatar(ctx, tx, role, gear, origin)
 				} else {
 					item, err = placeEquipment(ctx, tx, role, v.Template, v.Durability, origin, used)
 				}

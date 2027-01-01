@@ -20,6 +20,9 @@ type MailAttachment struct {
 	AmplifyType   byte   `json:",omitempty"`
 	AmplifyValue  uint16 `json:",omitempty"`
 	Reinforcement byte   `json:",omitempty"`
+	// Only populated from locally migrated storage; never from external JSON.
+	migratedState [212]byte `json:"-"`
+	migrated      bool      `json:"-"`
 }
 type MailAssets struct {
 	Gold  uint32
@@ -27,7 +30,7 @@ type MailAssets struct {
 }
 
 func (s *Store) openMailAssets(ctx context.Context) error {
-	_, e := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS mail_assets_v109(mail_id INTEGER PRIMARY KEY,payload TEXT NOT NULL,claimed INTEGER NOT NULL DEFAULT 0)`)
+	_, e := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS mail_assets_v109(mail_id INTEGER PRIMARY KEY,payload TEXT NOT NULL,claimed INTEGER NOT NULL DEFAULT 0); CREATE TABLE IF NOT EXISTS migration_mail_raw(mail_id INTEGER PRIMARY KEY,character_id INTEGER NOT NULL,item_id INTEGER NOT NULL,quantity INTEGER NOT NULL,raw_state BLOB NOT NULL,expires_at INTEGER NOT NULL,disposition TEXT NOT NULL)`)
 	return e
 }
 func (s *Store) SendAssetMail(ctx context.Context, sender int64, recipient, body, key string, created uint32, postage uint32, assets MailAssets) (uint64, error) {
@@ -137,7 +140,8 @@ func (s *Store) ClaimMailAssets(ctx context.Context, role int64, ids []uint64) e
 	for _, id := range ids {
 		var raw string
 		var claimed int
-		e = tx.QueryRowContext(ctx, `SELECT a.payload,a.claimed FROM mail_assets_v109 a JOIN mail_text_v106 m ON m.id=a.mail_id WHERE m.id=? AND m.recipient_id=? AND m.state<>0`, id, role).Scan(&raw, &claimed)
+		var migrated []byte
+		e = tx.QueryRowContext(ctx, `SELECT a.payload,a.claimed,CASE WHEN r.disposition='native_raw' THEN r.raw_state ELSE NULL END FROM mail_assets_v109 a JOIN mail_text_v106 m ON m.id=a.mail_id LEFT JOIN migration_mail_raw r ON r.mail_id=m.id AND r.character_id=m.recipient_id WHERE m.id=? AND m.recipient_id=? AND m.state<>0`, id, role).Scan(&raw, &claimed, &migrated)
 		if e != nil {
 			return e
 		}
@@ -146,6 +150,9 @@ func (s *Store) ClaimMailAssets(ctx context.Context, role int64, ids []uint64) e
 		}
 		var assets MailAssets
 		if e = json.Unmarshal([]byte(raw), &assets); e != nil {
+			return e
+		}
+		if e = attachMigratedMailState(&assets, migrated); e != nil {
 			return e
 		}
 		used, e := usedBagSlots(ctx, tx, role)
@@ -162,10 +169,10 @@ func (s *Store) ClaimMailAssets(ctx context.Context, role int64, ids []uint64) e
 				}
 				for n := uint32(0); n < a.Count; n++ {
 					origin := fmt.Sprintf("mail:%d:%d:%d", id, a.Template, n)
-					if a.Avatar {
-						_, e = placeAvatar(ctx, tx, role, a.Template, origin)
+					if a.IsAvatarAttachment() {
+						_, e = placeMailedAvatar(ctx, tx, role, a, origin)
 					} else {
-						e = placeMailedEquipment(ctx, tx, role, a, origin, used)
+						e = s.placeMailedEquipment(ctx, tx, role, a, origin, used)
 					}
 					if e != nil {
 						return e

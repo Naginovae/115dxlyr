@@ -79,12 +79,19 @@ func TestConquestRoutes(t *testing.T) {
 }
 
 func TestConquestRejectsAmbiguousBodies(t *testing.T) {
-	for _, v := range []uint64{0, 27, 30, 33, 40, 107, 1<<32 | 24, 1<<16 | 37} {
+	for _, content := range []uint64{30, 33, 40} {
+		p, e := DecodeConquestCommand(2285, binary.LittleEndian.AppendUint64(nil, content))
+		if e != nil || uint64(p.Content) != content {
+			t.Fatalf("source-bound content %d failed: %v", content, e)
+		}
+	}
+
+	for _, v := range []uint64{0, 27, 34, 38, 39, 107, 1<<32 | 24, 1<<16 | 37} {
 		if _, err := DecodeConquestCommand(2285, binary.LittleEndian.AppendUint64(nil, v)); err == nil {
 			t.Fatalf("accepted C2285 %x", v)
 		}
 	}
-	for _, mode := range []byte{11, 24, 32, 34, 38, 39, 47} {
+	for _, mode := range []byte{11, 24, 34, 38, 46} {
 		p := make([]byte, 48)
 		p[6], p[15] = 4, mode
 		if _, err := DecodeConquestParty(p); err == nil {
@@ -233,7 +240,7 @@ func TestConquestNightmare(t *testing.T) {
 	s.Content, s.Dungeon, s.TimeMS, s.DiePenalty, s.KillScore = 32, 1234, 2567, -50000, 420000
 	out, err = s.Packets()
 	if err != nil || len(out) != 3 || out[0].ID != 2698 || out[1].ID != 2701 || out[1].Body[0] != 1 ||
-		out[2].ID != 2699 || u32(out[0].Body) != 1234 || u32(out[0].Body[4:]) != 420000 ||
+		out[2].ID != 2699 || u32(out[0].Body) != s.Rotation || u32(out[0].Body[4:]) != 420000 ||
 		int32(u32(out[0].Body[20:])) != -50000 || int32(u32(out[2].Body[28:])) != -50000 || u32(out[2].Body[8:]) != 2567 {
 		t.Fatal(out, err)
 	}

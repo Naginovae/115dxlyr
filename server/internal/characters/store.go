@@ -38,7 +38,9 @@ type Role struct {
 	Worn          []Item
 	TutorialFlags []byte
 	// Fame is computed from this roster snapshot's equipment, never saved.
-	Fame uint32 `json:"-"`
+	Fame                  uint32 `json:"-"`
+	DisplayEffect567      byte   `json:"-"`
+	DisplayEffectKnown567 bool   `json:"-"`
 }
 type Policy struct {
 	DailyFatigueReset   *FatigueResetPolicy `json:"daily_fatigue_reset,omitempty"`
@@ -50,15 +52,20 @@ type Store struct {
 	db                   *sql.DB
 	policy               Policy
 	legacyCera           bool
+	oddLookup            func(uint32) (catalog.Item, bool) // immutable after matching client initialization
+	oddJob               func(byte) string
 	skillEnhancement567  bool // enabled at startup only for the matching client
 	roadQuestSource      string
+	epiloQuestSource567  string
 	ascensionQuestSource string
 	roadSearch           *catalog.PrimevalRoad // set at startup only for the local 801 event
 	destiny3QuestSource  string
 	cloisterQuestSource  string
 	creatureThresholds   atomic.Pointer[creatureLevels]
-	shopContracts        *catalog.ShopContracts     // immutable after service initialization
-	vaultRules           *catalog.AccountVaultRules // set once during CN bootstrap
+	shopContracts        *catalog.ShopContracts // immutable after service initialization
+	nativeVaultRules     *catalog.AccountVaultRules
+	nativeVaultLookup    func(uint32) (catalog.Item, bool)
+	vaultRules           *catalog.CNVaultRules // set once during CN bootstrap
 	vaultScripts         *catalog.UpgradeTicketCatalog
 	devilContracts       *catalog.DevilContracts
 }
@@ -187,7 +194,7 @@ func Open(path string, policies ...Policy) (*Store, error) {
 		return nil, e
 	}
 	// Older saves can be opened for a roster/Items read before OpenGameplay.
-	if _, e = db.Exec(avatarLookSchema); e != nil {
+	if _, e = db.Exec(avatarAppearanceTable); e != nil {
 		db.Close()
 		return nil, e
 	}
@@ -216,7 +223,11 @@ func (s *Store) Available(ctx context.Context, name string) (bool, error) {
 	}
 	var n int
 	e := s.db.QueryRowContext(ctx, "SELECT count(*) FROM characters WHERE name_key=?", strings.ToLower(name)).Scan(&n)
-	return n == 0, e
+	if e != nil || n != 0 {
+		return false, e
+	}
+	reserved, e := nameReserved567(ctx, s.db, name, time.Now())
+	return !reserved, e
 }
 
 const rosterSelect = `SELECT c.id,c.slot,c.name,c.profession,c.options,c.level,c.created_at,c.fatigue,
@@ -266,6 +277,9 @@ func (s *Store) Create(ctx context.Context, name string, profession byte, option
 		return r, e
 	}
 	defer tx.Rollback()
+	if reserved, e := nameReserved567(ctx, tx, name, time.Now()); e != nil || reserved {
+		return r, fmt.Errorf("character name reserved")
+	}
 	var count int
 	var slot int
 	if e = tx.QueryRowContext(ctx, "SELECT count(*) FROM characters WHERE account=?", "local-stage1").Scan(&count); e != nil {

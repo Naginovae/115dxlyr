@@ -106,3 +106,32 @@ func openBoosterBatch(store *characters.Store, role int64, slot uint16, template
 	}
 	return box, granted, nil
 }
+
+func openOrderOmenCoupon(l *catalog.OrderLoot, store *characters.Store, role int64, slot uint16, template, count uint32, resolve func(uint32) (catalog.Item, bool)) (characters.Item, []characters.BoosterGranted, error) {
+	if count == 0 || count > 100 {
+		return characters.Item{}, nil, fmt.Errorf("invalid omen coupon count")
+	}
+	var rewards []characters.BoosterReward
+	for i := uint32(0); i < count; i++ {
+		roll, err := l.RollOmenCoupon(template, nil)
+		if err != nil {
+			return characters.Item{}, nil, err
+		}
+		for _, r := range roll {
+			def, ok := resolve(r.Item)
+			if !ok {
+				return characters.Item{}, nil, fmt.Errorf("missing omen coupon reward %d", r.Item)
+			}
+			reward := characters.BoosterReward{Template: r.Item, Count: r.Count, Stackable: def.Stackable, StackLimit: def.StackLimit, Durability: def.Durability}
+			if def.Stackable {
+				lo, hi, ok := characters.StackableSlotRange(def.Kind)
+				if !ok {
+					return characters.Item{}, nil, fmt.Errorf("invalid omen reward page")
+				}
+				reward.SlotMin, reward.SlotMax = lo, hi
+			}
+			rewards = append(rewards, reward)
+		}
+	}
+	return store.UseBooster(context.Background(), characters.BoosterUse{Count: count, Role: role, Slot: slot, Template: template, Origin: fmt.Sprintf("order-omen:%d:%d", role, time.Now().UnixNano()), Rewards: rewards})
+}

@@ -125,9 +125,9 @@ func TestConquestLootFromCN(t *testing.T) {
 		}
 		t.Logf("content=%d level=%d equipment=%d real_items=%d groups=%d", content, p.level, len(p.equipment), len(p.items), len(p.boxes))
 	}
-	for dungeon, id := range map[uint32]uint32{100004530: 10407669, 100004531: 10407670} {
+	for _, dungeon := range []uint32{100004530, 100004531} {
 		drops, err := pools[32].Roll(nil, false, dungeon)
-		if err != nil || !reflect.DeepEqual(drops, []OrdinaryReward{{10407666, 70}, {id, 1}, {10407725, 1}}) {
+		if err != nil || len(drops) != 0 {
 			t.Fatal("wrong challenge prizes", dungeon, drops, err)
 		}
 	}

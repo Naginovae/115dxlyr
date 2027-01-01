@@ -119,6 +119,9 @@ func (s *Store) RefreshDailyFatigue(ctx context.Context, now time.Time) error {
 			}
 		}
 	}
+	if e = expireDailyCashFatigue567(ctx, tx, today); e != nil {
+		return e
+	}
 	return tx.Commit()
 }
 func (s *Store) FatigueState(ctx context.Context, role int64) (used, limit uint16, err error) {

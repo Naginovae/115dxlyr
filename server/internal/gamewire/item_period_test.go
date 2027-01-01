@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"math"
 	"testing"
+	"time"
 
 	"dnflocal/internal/characters"
 )
@@ -43,6 +44,17 @@ func TestPermanentItemRecordProjection(t *testing.T) {
 	}
 	if binary.LittleEndian.Uint32(got[56:60]) != math.MaxInt32 || got[10] != 9 || !bytes.Equal(state[:], original) {
 		t.Fatal("instance period, upgrade or saved data changed incorrectly")
+	}
+	for _, template := range []uint32{123, gift} {
+		active := equipment
+		active.Template = template
+		active.State = bytes.Clone(original)
+		deadline := uint32(time.Now().Add(48 * time.Hour).Unix())
+		binary.LittleEndian.PutUint32(active.State[56:60], deadline)
+		projected := StoredItemRecord(active)
+		if binary.LittleEndian.Uint32(projected[56:60]) != deadline {
+			t.Fatal("projection extended an active item deadline", template)
+		}
 	}
 	SetPermanentItems(false, nil)
 	if StoredItemRecord(equipment) != state || StoredItemRecord(i) != usual {

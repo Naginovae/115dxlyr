@@ -1,12 +1,11 @@
 package catalog
 
 import (
+	"dnflocal/internal/pvf"
 	"fmt"
 	"maps"
 	"slices"
 	"strings"
-
-	"dnflocal/internal/pvf"
 )
 
 // The 56.7.15 channel still uses the shared 56.5 starter for creation.
@@ -41,6 +40,17 @@ func (c Starter) WithSkillRules567() (Starter, error) {
 	for i := range c.Professions {
 		p := &c.Professions[i]
 		p.SkillDefinitions = maps.Clone(p.SkillDefinitions)
+		if additions := missingSkillRules567[p.ID]; len(additions) != 0 {
+			if p.SkillDefinitions == nil {
+				p.SkillDefinitions = make(map[uint16]Script)
+			}
+			for id, def := range additions {
+				if _, exists := p.SkillDefinitions[id]; !exists {
+					def.Cells = slices.Clone(def.Cells)
+					p.SkillDefinitions[id] = def
+				}
+			}
+		}
 		if err := p.addDecemberSkills567(); err != nil {
 			return Starter{}, err
 		}

@@ -88,6 +88,7 @@ type BagMove struct {
 	FromSlot, ToSlot   uint16
 	FromID, ToID       uint32
 	Amount             uint32
+	AppearanceFlag     byte
 	ClearAppearance    bool
 }
 
@@ -100,9 +101,14 @@ func DecodeBagMove(b []byte) (BagMove, error) {
 		return m, fmt.Errorf("unsupported item move option")
 	}
 	for i, v := range b[26:] {
-		if i == 2 && v == 1 && b[0] == 1 && b[11] == 3 && binary.LittleEndian.Uint16(b[12:]) < 12 &&
-			binary.LittleEndian.Uint32(b[3:]) == 0 && binary.LittleEndian.Uint32(b[14:]) != 0 {
-			m.ClearAppearance = true
+		if i == 2 {
+			if v > 1 {
+				return m, fmt.Errorf("invalid avatar appearance flag")
+			}
+			m.AppearanceFlag = v
+			if i == 2 && v == 1 && b[0] == 1 && b[11] == 3 && binary.LittleEndian.Uint16(b[12:]) < 12 && binary.LittleEndian.Uint32(b[3:]) == 0 && binary.LittleEndian.Uint32(b[14:]) != 0 {
+				m.ClearAppearance = true
+			}
 			continue
 		}
 		if v != 0 {
@@ -113,6 +119,9 @@ func DecodeBagMove(b []byte) (BagMove, error) {
 	m.FromSlot, m.ToSlot = binary.LittleEndian.Uint16(b[1:]), binary.LittleEndian.Uint16(b[12:])
 	m.FromID, m.ToID = binary.LittleEndian.Uint32(b[3:]), binary.LittleEndian.Uint32(b[14:])
 	m.Amount = binary.LittleEndian.Uint32(b[7:])
+	if m.AppearanceFlag != 0 && (m.FromSpace != 1 || m.ToSpace != 3 || m.ToSlot >= 12 || m.FromID != 0 || m.ToID == 0 || m.Amount != 1) {
+		return BagMove{}, fmt.Errorf("invalid clone appearance clear")
+	}
 	return m, nil
 }
 
@@ -179,7 +188,25 @@ func (s *Store) MoveBagSlotsWith(ctx context.Context, role int64, first, second 
 			return out, fmt.Errorf("destination item is not allowed in source slot")
 		}
 	}
-	if !def.Stackable {
+	uniqueSkin := IsWeaponSkinProduct567(a.Template) && a.ID > 0 || bp && IsWeaponSkinProduct567(b.Template) && b.ID > 0
+	if uniqueSkin {
+		if amount > 1 || a.ID <= 0 || !IsWeaponSkinProduct567(a.Template) || bp && (b.ID <= 0 || !IsWeaponSkinProduct567(b.Template)) {
+			return out, fmt.Errorf("unique weapon skin product cannot merge with ordinary stacks")
+		}
+		for _, item := range []Item{a, b} {
+			if item.ID == 0 {
+				continue
+			}
+			var raw []byte
+			if e = tx.QueryRowContext(ctx, "SELECT state FROM item_growth WHERE item_id=? AND character_id=?", item.ID, role).Scan(&raw); e != nil {
+				return out, e
+			}
+			if _, valid := WeaponSkinProductSource567(item.Template, raw); !valid {
+				return out, fmt.Errorf("invalid unique weapon skin product")
+			}
+		}
+	}
+	if !def.Stackable || uniqueSkin {
 		if amount > 1 {
 			return out, fmt.Errorf("equipment is not a stack")
 		}
@@ -269,6 +296,17 @@ func (s *Store) MoveBagSlotsWith(ctx context.Context, role int64, first, second 
 		out.Rows[j], out.Present[j], e = bagItem(ctx, tx, role, slot)
 		if e != nil {
 			return out, e
+		}
+	}
+	if uniqueSkin {
+		for j := range out.Rows {
+			i := &out.Rows[j]
+			if !out.Present[j] || i.ID == 0 {
+				continue
+			}
+			if e = tx.QueryRowContext(ctx, "SELECT state FROM item_growth WHERE item_id=? AND character_id=?", i.ID, role).Scan(&i.State); e != nil {
+				return out, e
+			}
 		}
 	}
 	return out, tx.Commit()

@@ -34,6 +34,24 @@ func (m *raidSession) fightingSolo(current *tutorial.Session, s *soloRun) bool {
 	return d.ID == current.Dungeon.ID && len(d.Rooms) == 1 && d.Rooms[0].ID == current.Room.ID
 }
 
+// Current 56.7.15 delezieraid.{normal,hard,single,match,heroes}.ctp
+// specifies the phase coin limits below. -1 means unlimited paid coins.
+func (m *raidSession) armDiregieLife(current *tutorial.Session, s *soloRun) bool {
+	if m.rule.Raid != 14 || !m.fightingSolo(current, s) {
+		return false
+	}
+	if s.diregieBudget == nil {
+		limits := map[string]int{"normal": 10, "hard": 24, "single": -1, "match": -1, "heroes": 16}
+		limit, ok := limits[m.roster.Request.Difficulty()]
+		if !ok {
+			return false
+		}
+		s.diregieBudget = &tutorial.RaidReviveBudget{Limit: limit}
+	}
+	current.SetRaidReviveBudget(s.diregieBudget)
+	return true
+}
+
 func (m *raidSession) soloDefeated(current *tutorial.Session, s *soloRun) bool {
 	return current.PlayerDead() && m.fightingSolo(current, s)
 }

@@ -28,6 +28,11 @@ const (
 )
 
 type conquestSession struct {
+	dream                                  *characters.DreamRun567
+	dreamStore                             *characters.Store
+	dreamSelection                         uint32
+	ember                                  *characters.EmberRun567
+	emberStore                             *characters.Store
 	course                                 *conquestCourse
 	key                                    uint32
 	owner                                  int64
@@ -49,18 +54,33 @@ type conquestSession struct {
 	result                                 []gamewire.RaidPacket
 	gateKilled                             bool
 	bonusCoins                             int
+	nightmareAttempt                       uint32
+	nightmareCombat                        nightmareCombatObservation567
+	worldBossMode                          uint32
+	worldBossRun                           characters.WorldBossRun
+	worldBossLastPoll                      [32]byte
+	worldBossLastPollBody                  []byte
+	worldBossHasPoll                       bool
+	worldBossExit                          *worldBossExitPoll567
 }
 
 type conquestClient struct {
-	course  *conquestCourse
-	role    *characters.Role
-	town    *world.Session
-	key     uint32
-	names   *sql.DB
-	blocked bool
+	course     *conquestCourse
+	role       *characters.Role
+	town       *world.Session
+	key        uint32
+	names      *sql.DB
+	blocked    bool
+	connection string
 }
 
 func (s *conquestSession) handles(id uint16, p []byte) bool {
+	if s.course != nil && s.course.dream != nil && (id == 2281 || id == 2282 || id == 2283) {
+		return true
+	}
+	if s.course != nil && s.course.ember != nil && (id == 2471 || id == 2472 || id == 2062) {
+		return true
+	}
 	switch id {
 	case 12, 2315:
 		return true
@@ -79,6 +99,12 @@ func (s *conquestSession) handles(id uint16, p []byte) bool {
 }
 
 func (s *conquestSession) board(now time.Time) ([]gamewire.RaidPacket, error) {
+	if s.dream != nil {
+		return s.dreamBoard(now), nil
+	}
+	if s.ember != nil {
+		return s.emberBoard(), nil
+	}
 	until := s.deadline
 	switch s.phase {
 	case conquestCountdown:
@@ -101,6 +127,16 @@ func (s *conquestSession) board(now time.Time) ([]gamewire.RaidPacket, error) {
 		s.view.RemainingCoins = uint32(max(0, s.coinLimit()-int(s.view.CoinsUsed)))
 	}
 	s.eventTimers(now)
+	if s.view.Content == 32 && s.nightmareAttempt != 0 && s.scene != nil && s.scene.Store != nil {
+		n, err := s.scene.Store.NightmareRecoveryCount(context.Background(), s.owner, characters.NightmareRecoveryUse{Run: s.run, Attempt: s.nightmareAttempt})
+		if err != nil {
+			return nil, err
+		}
+		s.view.PotionPenalty = n * s.course.rule.ActionPointPotionPenalty
+	}
+	if s.course != nil && s.course.worldBoss != nil && !s.start.IsZero() {
+		s.view.TimeMS = uint32(max(0, now.Sub(s.start).Milliseconds()))
+	}
 	return s.view.Packets()
 }
 
@@ -113,6 +149,12 @@ func (s *conquestSession) withBoard(now time.Time, out ...gamewire.RaidPacket) (
 }
 
 func (s *conquestSession) timer() time.Time {
+	if s.dream != nil {
+		return s.dreamTimer()
+	}
+	if s.ember != nil {
+		return s.emberTimer()
+	}
 	at := s.nextAt
 	if s.phase == conquestPlaying || s.phase == conquestRetreated {
 		for _, v := range []time.Time{s.deadline, s.stageDeadline, s.sceneDefeat()} {
@@ -141,8 +183,19 @@ func (c conquestClient) validate() error {
 	return nil
 }
 
-func (c conquestClient) eligible() error {
+func (c conquestClient) eligible(at ...time.Time) error {
+	now := time.Now()
+	if len(at) > 0 {
+		now = at[0]
+	}
 	rule := c.course.rule
+	if c.course.nightmareDynamicFame != nil && rule.Content == 32 {
+		snapshot, err := c.course.nightmareDynamicFame.resolve(now)
+		if err != nil {
+			return entryDenied("噩梦挑战本月本地名望快照尚未就绪，请稍后重试。")
+		}
+		rule.Fame = snapshot.Fame
+	}
 	if c.role.Level < rule.MinimumLevel || c.role.Fame < rule.Fame {
 		return entryDenied(fmt.Sprintf("%s需要%d级、名望%d，当前名望%d。", rule.Name, rule.MinimumLevel, rule.Fame, c.role.Fame))
 	}
@@ -175,10 +228,13 @@ func (s *conquestSession) create(now time.Time, c conquestClient, p []byte) ([]g
 	if req.Content != rule.Content || s.key != 0 || c.town.Position.Area != rule.Recruiting.Area {
 		return nil, entryDenied("请在对应的征讨招募区创建队伍。")
 	}
-	if err = c.eligible(); err != nil {
+	if err = c.eligible(now); err != nil {
 		return nil, err
 	}
-	entries, rewards, err := c.town.Store.ConquestRemaining(context.Background(), c.role.ID, conquestAdmission(rule, catalog.Dungeon{}, nil), now)
+	entries, rewards := byte(1), byte(1)
+	if c.course.worldBoss == nil {
+		entries, rewards, err = c.town.Store.ConquestRemaining(context.Background(), c.role.ID, conquestAdmission(rule, catalog.Dungeon{}, nil), now)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -189,10 +245,34 @@ func (s *conquestSession) create(now time.Time, c conquestClient, p []byte) ([]g
 	if err != nil {
 		return nil, err
 	}
-	*s = conquestSession{course: c.course, key: c.key, owner: c.role.ID, phase: conquestParty, matching: req.Matching, view: gamewire.ConquestState{Content: req.Content}}
+	// A local town actor starts the native party HUD with the original town
+	// shared display percent. Actual combat health is client-owned and never
+	// overwritten with this endpoint during battle.
+	peer, err := gamewire.TownPartySelfPeer567(uint16(c.role.ID), 100)
+	if err != nil {
+		return nil, err
+	}
+	out = append([]gamewire.RaidPacket{peer}, out...)
+	mode := s.worldBossMode
+	if c.course.worldBoss != nil && req.Selection != 0 {
+		_, selectedMode, _, ok := c.course.worldBoss.Dungeon(req.Selection)
+		if !ok {
+			return nil, fmt.Errorf("invalid world boss dungeon selection")
+		}
+		mode = uint32(selectedMode)
+	}
+	*s = conquestSession{worldBossMode: mode, course: c.course, key: c.key, owner: c.role.ID, phase: conquestParty, matching: req.Matching, view: gamewire.ConquestState{Content: req.Content}}
 	s.party = slices.Clone(p)
 	if rewards == 0 {
 		out = append(out, soloNotice(uint16(s.owner), "本期奖励次数已用完，继续挑战仍会消耗入场次数和疲劳。"))
+	}
+	if c.course.worldBoss != nil {
+		// Revalidate town gauge/claims when creating a party after rotation.
+		views, e := s.worldBossView(now, c, true)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, views...)
 	}
 	return append(out, legionMove(c.town, rule.Waiting.Area, rule.Waiting.X, rule.Waiting.Y)...), nil
 }
@@ -232,7 +312,7 @@ func (s *conquestSession) begin(now time.Time, c conquestClient, req gamewire.Co
 		if !s.paid || !now.Before(s.deadline) {
 			return nil, entryDenied("本次征讨已结束。")
 		}
-		if err := c.eligible(); err != nil {
+		if err := c.eligible(now); err != nil {
 			return nil, err
 		}
 		out, e := s.enter(now, c, s.stage)
@@ -244,11 +324,35 @@ func (s *conquestSession) begin(now time.Time, c conquestClient, req gamewire.Co
 	default:
 		return nil, entryDenied("请先退出上一次征讨。")
 	}
-	if err := c.eligible(); err != nil {
+	if err := c.eligible(now); err != nil {
 		return nil, err
 	}
 	rotation := r.RotationIndex(now)
 	route := r.RouteAt(rotation)
+	if c.course.worldBoss != nil {
+		reqParty, e := gamewire.DecodeConquestParty(s.party)
+		if e != nil {
+			return nil, e
+		}
+		rot := c.course.worldBoss.ActiveRotation(now)
+		id := rot.Normal
+		if s.worldBossMode == 1 {
+			id = rot.Challenge
+		}
+		if reqParty.Selection != 0 {
+			if _, _, _, ok := c.course.worldBoss.Dungeon(reqParty.Selection); !ok {
+				return nil, fmt.Errorf("invalid world boss dungeon selection")
+			}
+			id = reqParty.Selection
+		}
+		route = nil
+		for _, stage := range r.Stages {
+			if stage.DungeonID == id {
+				route = []catalog.ConquestStage{stage}
+				break
+			}
+		}
+	}
 	if len(route) == 0 {
 		return nil, fmt.Errorf("no active conquest route")
 	}
@@ -260,7 +364,12 @@ func (s *conquestSession) begin(now time.Time, c conquestClient, req gamewire.Co
 		}
 		mazes[i] = d
 	}
-	if err := c.town.Store.CheckConquestEntry(context.Background(), s.owner, conquestAdmission(r, mazes[0], c.names), now); err != nil {
+	if err := func() error {
+		if c.course.worldBoss != nil {
+			return nil
+		}
+		return c.town.Store.CheckConquestEntry(context.Background(), s.owner, conquestAdmission(r, mazes[0], c.names), now)
+	}(); err != nil {
 		return nil, err
 	}
 	s.view = gamewire.ConquestState{Content: r.Content, Rotation: uint32(rotation), RemainingCoins: uint32(r.CoinLimit), Dungeon: mazes[0].ID, KeyGauge: 1, HiddenNamedAlive: r.HiddenNamed != 0}
@@ -268,6 +377,15 @@ func (s *conquestSession) begin(now time.Time, c conquestClient, req gamewire.Co
 	s.run = fmt.Sprintf("conquest-%d-%d-%d", s.owner, r.Content, now.UnixNano())
 	s.phase, s.nextAt = conquestCountdown, now.Add(time.Duration(r.StartSeconds)*time.Second)
 	s.setupBoard()
+	if c.course.worldBoss != nil {
+		// The chosen authored route may differ from the login or party-day
+		// rotation. Publish its actual mode/gauge before the countdown.
+		views, e := s.worldBossView(now, c, true)
+		if e != nil {
+			return nil, e
+		}
+		return s.withBoard(now, append([]gamewire.RaidPacket{ack}, views...)...)
+	}
 	return s.withBoard(now, ack)
 }
 
@@ -284,17 +402,40 @@ func (s *conquestSession) enter(now time.Time, c conquestClient, stage int) ([]g
 	if err != nil {
 		return nil, err
 	}
-	var out []gamewire.RaidPacket
-	if !s.paid {
-		if err = c.eligible(); err != nil {
+	// Nightmare challenge uses the native special-dungeon entry mode, not
+	// the ordinary scene's zero mode. The old self-repair profile sets
+	// N27[0]=1, and the current reader 145512c20 selects mode 3 from it.
+	// Keep the current 45-byte envelope and other content untouched.
+	if c.course.worldBoss != nil {
+		if err = worldBossSceneEntry567(packets, c.course.worldBoss, d.ID); err != nil {
 			return nil, err
 		}
-		receipt, err := c.town.Store.ChargeConquestEntry(context.Background(), s.owner, s.run, conquestAdmission(r, d, c.names), now)
+	}
+	if c.course.nightmareNative && r.Content == 32 {
+		if err = nightmareSceneEntry567(packets, d.ID); err != nil {
+			return nil, err
+		}
+	}
+	var out []gamewire.RaidPacket
+	if !s.paid {
+		if err = c.eligible(now); err != nil {
+			return nil, err
+		}
+		var receipt characters.DungeonEntryReceipt
+		if c.course.worldBoss != nil {
+			s.worldBossRun, err = c.town.Store.BeginWorldBoss(context.Background(), c.course.worldBoss, s.run, d.ID, []characters.WorldBossAdmissionMember{{Role: s.owner, Connection: c.connection, Fame: c.role.Fame}}, now.Add(-time.Duration(r.StartSeconds)*time.Second))
+			receipt.Used, receipt.Limit = c.role.FatigueUsed, c.role.Fatigue
+		} else {
+			receipt, err = c.town.Store.ChargeConquestEntry(context.Background(), s.owner, s.run, conquestAdmission(r, d, c.names), now)
+		}
 		if err != nil {
 			return nil, err
 		}
 		s.paid = true
 		s.start, s.deadline = now, now.Add(time.Duration(r.TimeLimitSeconds)*time.Second)
+		if c.course.worldBoss != nil {
+			s.start, s.deadline = s.worldBossRun.Ready, s.worldBossRun.Deadline
+		}
 		for _, item := range receipt.Items {
 			row := gamewire.StoredItemRecord(item)
 			if item.Quantity == 0 {
@@ -317,8 +458,50 @@ func (s *conquestSession) enter(now time.Time, c conquestClient, stage int) ([]g
 	s.stageRules(now)
 	s.coinsBefore = s.view.CoinsUsed
 	scene.Store = c.town.Store
-	scene.SetLegionLife(fmt.Sprintf("%s-%d", s.run, s.encounter), max(0, s.coinLimit()-int(s.coinsBefore)), false)
+	if r.Content == 32 {
+		if s.nightmareAttempt == 0 {
+			s.nightmareAttempt, err = c.town.Store.BeginNightmareAttempt(context.Background(), s.owner, s.run, d.ID, s.start)
+			if err != nil {
+				return nil, err
+			}
+		}
+		scene.NightmareRecovery = &characters.NightmareRecoveryUse{Run: s.run, Attempt: s.nightmareAttempt}
+	}
+	if c.course.worldBoss != nil {
+		scene.SetWorldBossLife(fmt.Sprintf("%s-%d", s.run, s.encounter), max(0, s.coinLimit()-int(s.coinsBefore)))
+	} else {
+		scene.SetLegionLife(fmt.Sprintf("%s-%d", s.run, s.encounter), max(0, s.coinLimit()-int(s.coinsBefore)), false)
+	}
 	scene.RaidExitAllowed = s.allowMove
+	if c.course.nightmareNative && r.Content == 32 {
+		ids := []uint32{r.CounterDungeon}
+		for _, stage := range r.Stages {
+			ids = append(ids, stage.DungeonID)
+		}
+		fame := r.Fame
+		if c.course.nightmareDynamicFame != nil {
+			snapshot, e := c.course.nightmareDynamicFame.resolve(now)
+			if e != nil {
+				return nil, e
+			}
+			fame = snapshot.Fame
+		}
+		body, e := gamewire.NightmareRequiredFame(fame, ids)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, gamewire.RaidPacket{ID: 2399, Body: body})
+	}
+	if c.course.worldBoss != nil {
+		// Old self-repair ProjectInfo sends a gauge for the actual run
+		// rotation, not the preceding town's snapshot. Emit it before
+		// entering the new client scene so combat starts with its own data.
+		views, e := s.worldBossView(now, c, false)
+		if e != nil {
+			return nil, e
+		}
+		out = append(out, views...)
+	}
 	state, err := s.board(now)
 	if err != nil {
 		return nil, err
@@ -328,6 +511,9 @@ func (s *conquestSession) enter(now time.Time, c conquestClient, stage int) ([]g
 }
 
 func (s *conquestSession) retreat(now time.Time, c conquestClient, cmd uint16) ([]gamewire.RaidPacket, error) {
+	if c.course.worldBoss != nil {
+		return s.endWorldBossContribution(now, c, cmd)
+	}
 	if !s.paid || s.phase != conquestPlaying || s.scene == nil {
 		return nil, entryDenied("当前无法撤退。")
 	}
@@ -356,6 +542,9 @@ func (s *conquestSession) leave(c conquestClient, cmd uint16) []gamewire.RaidPac
 	}
 	r := s.course.rule.Recruiting
 	c.town.Position = characters.Position{Town: r.Town, Area: r.Area, X: r.X, Y: r.Y}
+	if s.course.nightmareNative && s.course.rule.Content == 32 && s.paid && s.scene != nil && s.owner == c.town.Role.ID {
+		c.town.ArmNightmareArrival567(s.owner)
+	}
 	if s.paid {
 		s.view.Phase = 14
 		if s.phase != conquestRewarded {

@@ -76,13 +76,13 @@ func (s *Store) TutorialReward(ctx context.Context, role int64, source string, s
 	}
 	return out, tx.Commit()
 }
-func (s *Store) ConsumeStackable(ctx context.Context, role int64, slot uint16, template uint32) (Item, error) {
-	return s.ConsumeStackableCount(ctx, role, slot, template, 1)
+func (s *Store) ConsumeStackable(ctx context.Context, role int64, slot uint16, template uint32, use ...NightmareRecoveryUse) (Item, error) {
+	return s.ConsumeStackableCount(ctx, role, slot, template, 1, use...)
 }
 
 var ErrInsufficientStack = errors.New("insufficient stack quantity")
 
-func (s *Store) ConsumeStackableCount(ctx context.Context, role int64, slot uint16, template, count uint32) (Item, error) {
+func (s *Store) ConsumeStackableCount(ctx context.Context, role int64, slot uint16, template, count uint32, use ...NightmareRecoveryUse) (Item, error) {
 	out := Item{Slot: slot, Template: template}
 	if count == 0 {
 		return out, fmt.Errorf("invalid stack cost")
@@ -112,6 +112,9 @@ func (s *Store) ConsumeStackableCount(ctx context.Context, role int64, slot uint
 		_, e = tx.ExecContext(ctx, "UPDATE stackable_items SET quantity=? WHERE character_id=? AND slot=? AND template=?", out.Quantity, role, slot, template)
 	}
 	if e != nil {
+		return out, e
+	}
+	if e = recordNightmareRecovery(ctx, tx, role, use); e != nil {
 		return out, e
 	}
 	return out, tx.Commit()

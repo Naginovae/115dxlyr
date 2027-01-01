@@ -48,7 +48,13 @@ func (trial *destiny3Run) applyCombat(scene *tutorial.Session, role int64, detai
 	if trial == nil || trial.scene != scene || !inDestiny3(scene, role) || trial.combat == (gamewire.Destiny3Combat{}) {
 		return nil
 	}
-	return trial.combat.Apply(detail)
+	if err := trial.combat.Apply(detail); err != nil {
+		return err
+	}
+	if trial.scalar567 {
+		return gamewire.ApplyDestiny3Scalar567(detail, trial.effects.CombatPercent, trial.effects.SpeedPercent)
+	}
+	return nil
 }
 
 // Always refresh the full worn state at the boundaries. An equipment-only

@@ -33,6 +33,31 @@ func TestArtifactAvatar567AllSets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	cloneScript, err := catalog.ResolveScript(a, "stackable/cash/chn_490720304.stk")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cloneGroups, err := catalog.InspectBoxChoices(cloneScript)
+	if err != nil || len(cloneGroups) != 18 {
+		t.Fatal("clone outfit selector", len(cloneGroups), err)
+	}
+	var cloneModels [18][8]uint32
+	for _, group := range cloneGroups {
+		if int(group.Category) >= len(cloneModels) {
+			t.Fatal("clone job", group.Category)
+		}
+		for _, row := range group.Rows {
+			def, ok := gear.Item(uint32(row[0]))
+			if !ok {
+				t.Fatal("missing clone definition", row[0])
+			}
+			part, ok := avatarPartKinds[def.Kind]
+			if !ok || part >= 8 {
+				t.Fatal("clone part", def.Kind)
+			}
+			cloneModels[group.Category][part] = def.ID
+		}
+	}
 	jobsRaw, err := a.Tokens("list/character.lst")
 	if err != nil {
 		t.Fatal(err)
@@ -45,7 +70,11 @@ func TestArtifactAvatar567AllSets(t *testing.T) {
 	// records. Read the job tags for these paths from the server catalog.
 	jobDefs := a
 	if dir := os.Getenv("DNF_TEST_CATALOG_DIR"); dir != "" {
-		jobDefs, err = pvf.OpenInspectionCache(filepath.Join(dir, "scripts.db"))
+		source := os.Getenv("DNF_TEST_SCRIPT_CACHE")
+		if source == "" {
+			source = filepath.Join(dir, "scripts.db")
+		}
+		jobDefs, err = pvf.OpenInspectionCache(source)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -213,6 +242,59 @@ func TestArtifactAvatar567AllSets(t *testing.T) {
 			if s.form != 1 || s.outfit.role != r.ID || s.outfit.kind != model {
 				t.Fatalf("set %d %s job %d unavailable %+v", n, o.name, job, s)
 			}
+			// Make a private snapshot consisting of actual clone templates
+			// and independently owned, real artifact source instances.
+			cloned := append([]characters.Item(nil), items...)
+			for i, it := range cloned {
+				if it.Space != 3 || it.Slot >= 8 {
+					continue
+				}
+				look := it
+				look.Space = 1
+				look.Slot = uint16(500 + it.Slot)
+				cloned = append(cloned, look)
+				it.ID += 10000000
+				it.Template = cloneModels[job][it.Slot]
+				it.AvatarLook = &characters.AvatarLook{Instance: look.ID, Template: look.Template, Slot: look.Slot}
+				cloned[i] = it
+			}
+			var cs artifactSession567
+			cs.syncOutfit(gear, r, cloned)
+			if cs.form != 1 || cs.outfit.kind != model || cs.outfit.role != r.ID {
+				t.Fatal("owned clone artifact set rejected", model, job)
+			}
+			// Replace only town visual row data; authentic clone item remains
+			// in the ordinary dungeon row and original snapshot.
+			base, err := gamewire.UserInfoBasic565WithEquipment(uint16(r.ID), r.Name, r.Profession, r.PackedGrowth(), r.Level, cloned)
+			if err != nil {
+				t.Fatal(err)
+			}
+			town, err := cs.project(base, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			dungeon, err := cs.project(base, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			count := 195 + int(binary.LittleEndian.Uint32(base[185:189]))
+			for slot := 0; slot < 8; slot++ {
+				pos := count + 1 + 35*slot
+				if binary.LittleEndian.Uint32(town[pos+1:]) != o.parts[slot] || binary.LittleEndian.Uint32(town[pos+22:]) != o.parts[slot] || binary.LittleEndian.Uint32(dungeon[pos+1:]) != cloneModels[job][slot] || binary.LittleEndian.Uint32(dungeon[pos+22:]) != o.parts[slot] {
+					t.Fatalf("town clone visual or dungeon identity incorrect model %d job %d slot %d town=%d/%d dungeon=%d/%d want %d/%d", model, job, slot, binary.LittleEndian.Uint32(town[pos+1:]), binary.LittleEndian.Uint32(town[pos+22:]), binary.LittleEndian.Uint32(dungeon[pos+1:]), binary.LittleEndian.Uint32(dungeon[pos+22:]), o.parts[slot], cloneModels[job][slot])
+				}
+			}
+			// Missing/forged actual source must never enable a native model.
+			var invalid []characters.Item
+			for _, it := range cloned {
+				if it.ID != cs.outfit.lookInstances[3] {
+					invalid = append(invalid, it)
+				}
+			}
+			if equippedArtifact567(gear, r, invalid).role != 0 {
+				t.Fatal("missing owned source accepted")
+			}
+
 			for i := range items {
 				if items[i].Space != 3 || items[i].Slot >= 8 {
 					continue

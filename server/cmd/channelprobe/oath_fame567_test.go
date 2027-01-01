@@ -136,7 +136,9 @@ func TestOathFame567SaveReplay(t *testing.T) {
 	}
 	got, missing := wornFameXP567(items, xp)
 	base, _ := wornFame(items)
-	if got-base != 22910 || got != 89525 {
+	// The role may have changed other worn gear since the historical fixture.
+	// Its fixed 12 oath pieces still require the same independently verified bonus.
+	if base == 0 || len(missing) != 0 || got-base != 22910 {
 		t.Fatalf("copy xp=%d base=%d total=%d missing=%v", xp, base, got, missing)
 	}
 	var trees [2][]gamewire.Skill
@@ -148,6 +150,44 @@ func TestOathFame567SaveReplay(t *testing.T) {
 		detail, err := equipmentDetailBody(entry, 3, items, trees, xp)
 		if err != nil || binary.LittleEndian.Uint32(detail[26:]) != got {
 			t.Fatalf("equipment detail mismatch: %v", err)
+		}
+	}
+}
+
+func TestIntegratedRoleFame567(t *testing.T) {
+	configureOathFameTest567(t)
+	oldSymbol, oldReinforce, oldCollection := symbolFameByRole567, oathReinforceFameByRole567, collectBoxes567
+	t.Cleanup(func() {
+		symbolFameByRole567, oathReinforceFameByRole567, collectBoxes567 = oldSymbol, oldReinforce, oldCollection
+	})
+	collectBoxes567 = nil
+	symbolFameByRole567 = func(role int64) uint32 {
+		if role == 1 || role == 2 {
+			return 1500
+		}
+		return 0
+	}
+	oathReinforceFameByRole567 = func(role int64, level byte) uint32 {
+		if role == 1 && level == 115 {
+			return 3600
+		}
+		return 0
+	}
+	for _, v := range []struct {
+		role  int64
+		level byte
+		want  uint32
+	}{{1, 115, 5100}, {2, 115, 1500}, {1, 114, 1500}, {3, 115, 0}} {
+		got, _ := wornFameForRole567(v.role, nil, v.level)
+		if got != v.want {
+			t.Fatalf("role %d level %d fame %d want %d", v.role, v.level, got, v.want)
+		}
+		xp := oathSet567.minXP
+		if v.level < 115 {
+			xp--
+		}
+		if got, _ := wornFameForRoleXP567(v.role, nil, xp); got != v.want {
+			t.Fatalf("refresh fame %d want %d", got, v.want)
 		}
 	}
 }

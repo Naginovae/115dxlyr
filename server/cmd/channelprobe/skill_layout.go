@@ -38,7 +38,7 @@ func skillTreesForRole(role characters.Role, p catalog.Profession, state charact
 	// player's purchased ranks and existing shortcut placement.
 	var grants []catalog.Skill
 	if role.Awakening != 0 {
-		grants, e = p.AwakeningSkills(role.Growth, role.Awakening, role.Level)
+		grants, e = p.AwakeningSkills(role.Growth, role.Awakening, role.Level, state.SkillContractBonus)
 		if e != nil {
 			return trees, e
 		}

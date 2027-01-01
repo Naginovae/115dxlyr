@@ -21,8 +21,12 @@ type Destiny3Rewards struct {
 }
 
 type Destiny3Blessing struct {
-	MaxRank uint32
-	Cost    uint32
+	MaxRank                 uint32
+	Cost                    uint32
+	Name                    string
+	Effect                  int32 // raw value in the source blessing table
+	Mode                    int32 // raw source flag; interpretation belongs to the specific effect
+	Title, Explain, Tooltip string
 }
 
 // ShopPoints returns the base in-run shop balance increment, not gold or a
@@ -97,13 +101,18 @@ func (r *Destiny3Rewards) readBlessings(rules []pvf.Token) error {
 		return fmt.Errorf("invalid destiny III blessing table")
 	}
 	var result [8]Destiny3Blessing
+	names := map[string]bool{}
 	for off := 0; off < len(rows); off += 9 {
-		id, rank, cost := rows[off+1], rows[off+5], rows[off+6]
-		if id.Type != 0 || id.Value < 0 || int(id.Value) >= len(result) || result[id.Value].Cost != 0 ||
-			rank.Type != 0 || rank.Value < 1 || rank.Value > 255 || cost.Type != 0 || cost.Value < 1 || uint32(cost.Value) > r.MaxAngel {
+		name, id, rank, cost, effect, mode := rows[off], rows[off+1], rows[off+5], rows[off+6], rows[off+7], rows[off+8]
+		if name.Type != 6 || name.Text == "" || names[name.Text] || id.Type != 0 || id.Value < 0 || int(id.Value) >= len(result) || result[id.Value].Cost != 0 ||
+			rows[off+2].Type != 8 || rows[off+3].Type != 8 || rows[off+4].Type != 8 ||
+			rank.Type != 0 || rank.Value < 1 || rank.Value > 255 || cost.Type != 0 || cost.Value < 1 || uint32(cost.Value) > r.MaxAngel ||
+			effect.Type != 0 || effect.Value <= 0 || mode.Type != 0 || mode.Value < 0 || mode.Value > 1 {
 			return fmt.Errorf("invalid destiny III blessing row %d", off/9)
 		}
-		result[id.Value] = Destiny3Blessing{MaxRank: uint32(rank.Value), Cost: uint32(cost.Value)}
+		names[name.Text] = true
+		result[id.Value] = Destiny3Blessing{MaxRank: uint32(rank.Value), Cost: uint32(cost.Value), Name: name.Text, Effect: effect.Value, Mode: mode.Value,
+			Title: rows[off+2].Reference, Explain: rows[off+3].Reference, Tooltip: rows[off+4].Reference}
 	}
 	r.Blessing = result
 	return nil

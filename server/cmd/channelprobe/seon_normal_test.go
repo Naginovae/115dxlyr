@@ -108,6 +108,9 @@ func TestSeonNormalAdmission(t *testing.T) {
 
 func TestSeonNormalCN(t *testing.T) {
 	path := filepath.Join("..", "..", "catalogs", "cn-permanent", "quest-dungeons.json")
+	if d := os.Getenv("DNF_TEST_CATALOG_DIR"); d != "" {
+		path = filepath.Join(d, "quest-dungeons.json")
+	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		t.Skip("CN dungeon catalog unavailable")

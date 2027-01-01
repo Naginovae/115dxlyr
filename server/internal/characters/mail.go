@@ -99,7 +99,7 @@ func (s *Store) SendTextMail(ctx context.Context, sender int64, recipient, body,
 	return uint64(id), tx.Commit()
 }
 func (s *Store) Mails(ctx context.Context, role int64) ([]Mail, error) {
-	rows, e := s.db.QueryContext(ctx, "SELECT m.id,m.sender_id,m.sender_name,m.body,m.created,m.state,coalesce(a.payload,''),coalesce(a.claimed,1) FROM mail_text_v106 m LEFT JOIN mail_assets_v109 a ON a.mail_id=m.id WHERE recipient_id=? AND state<>0 ORDER BY m.id", role)
+	rows, e := s.db.QueryContext(ctx, "SELECT m.id,m.sender_id,m.sender_name,m.body,m.created,m.state,coalesce(a.payload,''),coalesce(a.claimed,1), CASE WHEN r.disposition='native_raw' THEN r.raw_state ELSE NULL END FROM mail_text_v106 m LEFT JOIN mail_assets_v109 a ON a.mail_id=m.id LEFT JOIN migration_mail_raw r ON r.mail_id=m.id AND r.character_id=m.recipient_id WHERE recipient_id=? AND state<>0 ORDER BY m.id", role)
 	if e != nil {
 		return nil, e
 	}
@@ -109,11 +109,15 @@ func (s *Store) Mails(ctx context.Context, role int64) ([]Mail, error) {
 		var m Mail
 		var raw string
 		var claimed int
-		if e = rows.Scan(&m.ID, &m.SenderID, &m.Sender, &m.Body, &m.Created, &m.State, &raw, &claimed); e != nil {
+		var migrated []byte
+		if e = rows.Scan(&m.ID, &m.SenderID, &m.Sender, &m.Body, &m.Created, &m.State, &raw, &claimed, &migrated); e != nil {
 			return nil, e
 		}
 		if claimed == 0 && raw != "" {
 			if e = json.Unmarshal([]byte(raw), &m.Assets); e != nil {
+				return nil, e
+			}
+			if e = attachMigratedMailState(&m.Assets, migrated); e != nil {
 				return nil, e
 			}
 		}

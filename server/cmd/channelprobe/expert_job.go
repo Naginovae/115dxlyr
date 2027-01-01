@@ -77,6 +77,6 @@ func loadRoleSkillSnapshot(store *characters.Store, r characters.Role, c catalog
 			return trees, nil, e
 		}
 	}
-	body, e := gamewire.SkillInfoWithCommands(r.Level, trees, state.RemainingSP, options, commands)
+	body, e := gamewire.SkillInfoWithCommands(r.Level, trees, state.RemainingSP, options, p.SkillCommandsWithDefaults(commands))
 	return trees, body, e
 }

@@ -56,8 +56,23 @@ func TestAvatarCloneWeaponPVF(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worn[3].AvatarLook = characters.AvatarLook{ID: 9, Template: clothes[3]}
-	worn[3].Template = 123456789
+	// Use an actual same-part clone from the current native PVF,
+	// and its owned source instance. The local implementation rejects fake
+	// containers and stale source IDs rather than rendering from a naked ID.
+	var clone uint32
+	for _, id := range []uint32{401500167, 401500576, 101500824} {
+		if part, cl, ok := avatarRuleFor(eq)(id); ok && cl && part == 3 {
+			clone = id
+			break
+		}
+	}
+	if clone == 0 {
+		t.Fatal("no known local coat clone in real PVF")
+	}
+	worn[3].AvatarLook = &characters.AvatarLook{Instance: 9, Template: clothes[3], Slot: 3}
+	worn[3].Template = clone
+	worn = append(worn, characters.Item{ID: 9, Space: 1, Slot: 3, Template: clothes[3]})
+
 	linked, err := gamewire.UserInfoBasic565WithEquipment(3, "ABC", 0, 0x31, 115, worn)
 	if err != nil {
 		t.Fatal(err)
@@ -65,13 +80,14 @@ func TestAvatarCloneWeaponPVF(t *testing.T) {
 	var session artifactSession567
 	r := characters.Role{ID: 3, Profession: 0, Level: 115}
 	session.syncOutfit(eq, r, worn)
-	visual, err := session.project(linked)
+	visual, err := session.project(linked, true)
 	base[138], base[139] = 1, 14
 	if err != nil || !bytes.Equal(visual, base) || bytes.Equal(visual, linked) {
 		t.Fatal("cloned artifact outfit lost its visual or summon", err)
 	}
 	session.form = 3
-	worn[3].AvatarLook.ID++
+	worn[3].AvatarLook.Instance++
+	worn[8].ID++
 	session.syncOutfit(eq, r, worn)
 	if session.form != 1 {
 		t.Fatal("new clone source inherited the prior mount")
@@ -132,7 +148,7 @@ func TestAvatarCloneWeaponMoveRelogAndClear(t *testing.T) {
 		if !ok {
 			t.Fatal("invalid endpoints")
 		}
-		v, err := moveAvatarWithPreview(db, r, m, entry, trees, nil)
+		v, err := moveAvatarWithPreview(db, r, m, entry, trees, true)
 		check(err)
 		return v
 	}
@@ -150,14 +166,24 @@ func TestAvatarCloneWeaponMoveRelogAndClear(t *testing.T) {
 	sourceID, cloneID := before[4].ID, before[3].ID
 	wear(24, lookWeaponCN, 0)
 	v := wear(23, cloneWeaponCN, lookWeaponCN)
-	if len(v.frames) != 6 || v.frames[2].ID != 1437 || len(v.frames[2].Body) != 37 || binary.LittleEndian.Uint16(v.frames[2].Body[32:]) != 35 {
+	packet := func(view equipmentMoveView, name string) []byte {
+		for _, p := range view.frames {
+			if p.Name == name {
+				return p.Body
+			}
+		}
+		t.Fatalf("missing packet %s: %v", name, packetNames(view.frames))
+		return nil
+	}
+	marker := packet(v, "migrated_avatar_source_positions")
+	if len(marker) != 37 || binary.LittleEndian.Uint16(marker[32:]) != 35 {
 		t.Fatalf("source marker missing: %v", packetNames(v.frames))
 	}
-	expected := characters.AvatarLook{ID: sourceID, Template: lookWeaponCN, Slot: 23}
+	expected := characters.AvatarLook{Instance: sourceID, Template: lookWeaponCN, Slot: 23}
 	checkWorn := func() {
 		t.Helper()
 		w := current()[4]
-		if w.Space != 3 || w.Slot != 10 || w.Template != cloneWeaponCN || w.ID != cloneID || w.AvatarLook != expected {
+		if w.Space != 3 || w.Slot != 10 || w.Template != cloneWeaponCN || w.ID != cloneID || (expected == (characters.AvatarLook{}) && w.AvatarLook != nil || expected != (characters.AvatarLook{}) && (w.AvatarLook == nil || *w.AvatarLook != expected)) {
 			t.Fatalf("stale clone %+v, want instance %d with %+v", w, cloneID, expected)
 		}
 	}
@@ -179,12 +205,12 @@ func TestAvatarCloneWeaponMoveRelogAndClear(t *testing.T) {
 	binary.LittleEndian.PutUint32(row[1:], cloneWeaponCN)
 	binary.LittleEndian.PutUint32(row[22:], lookWeaponCN)
 	head := detail[gamewire.ActorDetail565EquipmentOffset+1:]
-	if !bytes.Contains(roster, row) || !bytes.Contains(basic, row) || !bytes.Equal(basic, v.frames[3].Body) ||
-		!bytes.Equal(detail, v.frames[4].Body) || binary.LittleEndian.Uint32(head[1:]) != cloneWeaponCN ||
+	if !bytes.Contains(roster, row) || !bytes.Contains(basic, row) || !bytes.Equal(basic, packet(v, "actor_basic565_appearance_refreshed")) ||
+		!bytes.Equal(detail, packet(v, "avatar_body_refreshed")) || binary.LittleEndian.Uint32(head[1:]) != cloneWeaponCN ||
 		binary.LittleEndian.Uint32(head[24:]) != lookWeaponCN || binary.LittleEndian.Uint32(head[28:]) != 0 {
 		t.Fatal("roster, appearance and equipment detail disagree after reselect")
 	}
-	if p := syncItemSpacePackets(1, items, 0, true); len(p) != 2 || !bytes.Equal(p[1].Body, v.frames[2].Body) {
+	if p := syncItemSpacePackets(1, items, 0, true); len(p) != 2 || !bytes.Equal(p[1].Body, packet(v, "migrated_avatar_source_positions")) {
 		t.Fatal("lost the linked bag marker on resync")
 	}
 	// Reorder two identical swords, inherit on a second clone, then change
@@ -197,7 +223,7 @@ func TestAvatarCloneWeaponMoveRelogAndClear(t *testing.T) {
 	wear(1, cloneWeaponCN, cloneWeaponCN)
 	checkWorn()
 	bad := characters.BagMove{FromSpace: 1, FromSlot: 4, FromID: coat, ToSpace: 3, ToSlot: 10, ToID: cloneWeaponCN}
-	if _, err := moveAvatarWithPreview(db, r, bad, entry, trees, nil); err == nil {
+	if _, err := moveAvatarWithPreview(db, r, bad, entry, trees, true); err == nil {
 		t.Fatal("accepted a coat on a weapon clone")
 	}
 	bad.FromSlot, bad.FromID = 23, lookWeaponCN
@@ -207,7 +233,7 @@ func TestAvatarCloneWeaponMoveRelogAndClear(t *testing.T) {
 	}
 	checkWorn()
 	wear(23, lookWeaponCN, cloneWeaponCN)
-	expected.Slot, expected.ID = 23, before[1].ID
+	expected.Slot, expected.Instance = 23, before[1].ID
 	checkWorn()
 	raw := make([]byte, 32)
 	raw[0], raw[1], raw[7], raw[11], raw[12], raw[28] = 1, 3, 1, 3, 10, 1
@@ -220,7 +246,7 @@ func TestAvatarCloneWeaponMoveRelogAndClear(t *testing.T) {
 		if !ok || !m.ClearAppearance || gamewire.AvatarMoveAck(m)[15] != 1 {
 			t.Fatal("missing appearance flag")
 		}
-		return moveAvatarWithPreview(db, r, m, entry, trees, nil)
+		return moveAvatarWithPreview(db, r, m, entry, trees, true)
 	}
 	if _, err := clearLook(); err == nil {
 		t.Fatal("released the wrong sword instance")
@@ -231,7 +257,7 @@ func TestAvatarCloneWeaponMoveRelogAndClear(t *testing.T) {
 	check(err)
 	expected = characters.AvatarLook{}
 	checkWorn()
-	if !bytes.Equal(v.frames[2].Body, gamewire.AvatarSourcePositions(nil, true)) {
+	if !bytes.Equal(packet(v, "migrated_avatar_source_positions"), gamewire.AvatarSourcePositions(nil, true)) {
 		t.Fatal("release did not clear the client marker")
 	}
 	wear(23, lookWeaponCN, cloneWeaponCN)

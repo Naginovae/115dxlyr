@@ -20,20 +20,23 @@ type LegionOffer struct {
 // Choice is the selected slot or 255. Status, Outcome and Phase are the
 // native UI fields, independent of the combat state kept by the caller.
 type LegionState struct {
-	Content                uint16
-	Phase, Status, Outcome int32
-	Choice                 byte
-	Stages                 []LegionStage
-	Offers, History        []LegionOffer
-	Retries, Reselections  uint16
-	Submode                byte
-	VenusEarlyEnd          bool
-	RelicMask              uint32
-	Role                   uint32
-	ReentryGeneration      uint16
-	PhaseMarks             [6]uint32
-	ClearMilliseconds      [6]uint64
-	FirstBossEnteredAt     uint32
+	Content                          uint16
+	Phase, Status, Outcome           int32
+	Choice                           byte
+	Stages                           []LegionStage
+	Offers, History                  []LegionOffer
+	Retries, Reselections            uint16
+	Submode                          byte
+	VenusEarlyEnd                    bool
+	RelicMask                        uint32
+	Role                             uint32
+	ReentryGeneration                uint16
+	PhaseMarks                       [6]uint32
+	ClearMilliseconds                [6]uint64
+	FirstBossEnteredAt               uint32
+	ApocalypseGateKnown              bool
+	ApocalypseGateOpen               [4]byte
+	ApocalypseClosed, ApocalypseFlow byte
 }
 
 func LegionClosedPacket(content uint16) RaidPacket {
@@ -132,7 +135,14 @@ func (s LegionState) Packet() (RaidPacket, error) {
 		s.writeStages(b[27:], reg.stages)
 		put32(b[99:], ^uint32(0))
 		put32(b[107:], s.Role)
-		if (s.Choice == 1 || s.Choice == 2) && s.Phase >= 1 {
+		if s.ApocalypseGateKnown {
+			for i, v := range s.ApocalypseGateOpen {
+				if v > 1 {
+					return RaidPacket{}, fmt.Errorf("invalid Apocalypse gate flag")
+				}
+				b[123+i] = v
+			}
+		} else if (s.Choice == 1 || s.Choice == 2) && s.Phase >= 1 {
 			// The catalog has no compiled gate schedule for shortcuts.
 			// Only advertise the ordinary forward gate on the expert board.
 			b[123] = 1

@@ -31,6 +31,8 @@ type Server struct {
 	QuestNames                     map[uint32]string
 	Game                           *catalog.Gameplay
 	Amplification                  *catalog.Amplification
+	AvatarEquipment                *catalog.PVFEquipmentLookup
+	SpecialPackages                *catalog.GMPackageCatalog
 	Backup                         func(context.Context) (string, error)
 	Shutdown                       func()
 	mutation                       sync.Mutex
@@ -112,7 +114,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			err = s.Index.QueryRowContext(ctx, `SELECT value FROM meta WHERE key='source'`).Scan(&hash)
 		}
 		value = map[string]any{"saveName": s.SaveName, "savePath": s.SavePath, "build": s.Build, "counts": json.RawMessage(counts), "source": hash, "permanent": s.PermanentItems, "direct": s.Direct, "cnMail": s.Direct && s.CNMail, "progress": s.Game != nil, "backup": s.Backup != nil, "shutdown": s.Shutdown != nil,
-			"itemParts": itemParts, "armorFabrics": armorFabrics, "jobTags": jobTags,
+			"specialPackages": s.SpecialPackages != nil, "itemParts": itemParts, "armorFabrics": armorFabrics, "jobTags": jobTags,
 		}
 	case r.Method == "GET" && r.URL.Path == "/api/items":
 		value, err = s.search(ctx, r)
@@ -126,6 +128,16 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if err = decode(w, r, &struct{}{}); err == nil {
 			value = map[string]bool{"stopped": true}
 			defer s.Shutdown()
+		}
+	case r.Method == "POST" && r.URL.Path == "/api/native-preview" && s.SpecialPackages != nil:
+		var req nativePackageRequest
+		if err = decode(w, r, &req); err == nil {
+			value, err = s.nativePreview(ctx, req)
+		}
+	case r.Method == "POST" && r.URL.Path == "/api/native-send" && s.SpecialPackages != nil:
+		var req nativePackageRequest
+		if err = decode(w, r, &req); err == nil {
+			value, err = s.nativeSend(ctx, req)
 		}
 	case r.Method == "POST" && r.URL.Path == "/api/grant" && s.Direct:
 		var req grantRequest

@@ -100,7 +100,7 @@ func odysseyOwnedFrame(selected bool) []entryPacket {
 	return []entryPacket{{"odyssey_frame_owned", 0, 1545, b}, {"odyssey_frame_selected", 0, 1546, p}}
 }
 
-func handleOdysseyItem(store *characters.Store, role characters.Role, op uint16, p []byte, town bool, t *catalog.UpgradeTicketCatalog) ([]entryPacket, bool, error) {
+func handleOdysseyItem(store *characters.Store, role characters.Role, op uint16, p []byte, town bool, t *catalog.UpgradeTicketCatalog, frames ...*catalog.FrameSkinCatalog567) ([]entryPacket, bool, error) {
 	ctx := context.Background()
 	le := binary.LittleEndian
 	fail := func(err error) ([]entryPacket, bool, error) {
@@ -136,7 +136,7 @@ func handleOdysseyItem(store *characters.Store, role characters.Role, op uint16,
 		if id == 10420562 || id == 10420563 {
 			// Avoid treating a [waste] skin as a generic potion if submitted
 			// through the normal stackable button instead of the ETC action.
-			out, err := useOdysseyKeepsake(store, role, t, slot, id)
+			out, err := useOdysseyKeepsake(store, role, t, slot, id, frames...)
 			if err != nil {
 				return fail(err)
 			}
@@ -215,7 +215,7 @@ func handleOdysseyItem(store *characters.Store, role characters.Role, op uint16,
 	if !town || t == nil || !bytes.Equal(p, want[:]) {
 		return fail(fmt.Errorf("invalid Odyssey item use"))
 	}
-	out, err := useOdysseyKeepsake(store, role, t, slot, id)
+	out, err := useOdysseyKeepsake(store, role, t, slot, id, frames...)
 	if err != nil {
 		return fail(err)
 	}
@@ -226,7 +226,7 @@ func handleOdysseyItem(store *characters.Store, role characters.Role, op uint16,
 	return append([]entryPacket{{"odyssey_item_used", 1, 507, ack}}, out...), true, nil
 }
 
-func useOdysseyKeepsake(store *characters.Store, role characters.Role, t *catalog.UpgradeTicketCatalog, slot uint16, id uint32) ([]entryPacket, error) {
+func useOdysseyKeepsake(store *characters.Store, role characters.Role, t *catalog.UpgradeTicketCatalog, slot uint16, id uint32, frames ...*catalog.FrameSkinCatalog567) ([]entryPacket, error) {
 	def, ok := t.StackableDef(id)
 	rule := catalog.SectionTokens(def.Source, "[action type]")
 	valid := def.Kind == "[waste]" && id == 10420562 && len(rule) == 2 && rule[0].Text == "[add skin storage]" && rule[1].Value == 20078
@@ -236,6 +236,40 @@ func useOdysseyKeepsake(store *characters.Store, role characters.Role, t *catalo
 	}
 	if !ok || !valid || int32(role.Level) < def.MinimumLevel {
 		return nil, fmt.Errorf("missing Odyssey keepsake definition")
+	}
+	if id == 10420562 && len(frames) > 0 && frames[0] != nil {
+		// 567 uses the unified storage for every registered frame, including
+		// the legacy C44 item use path that otherwise sends a tiny page0 subset.
+		frame := frames[0]
+		ctx := context.Background()
+		unlock, handled, err := t.FrameFontUnlock567(id, frame, nil)
+		if err != nil || !handled {
+			return nil, fmt.Errorf("missing native Odyssey frame unlock: %v", err)
+		}
+		fresh, err := store.RegisterFrameFont567(ctx, role.ID, slot, unlock, frame, func(uint32) bool { return false }, false, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		if !fresh {
+			return nil, fmt.Errorf("Odyssey team frame already owned")
+		}
+		state, err := store.FrameSkins567(ctx, role.ID, frame.Defaults, frame.RaidDefault, frame.Family)
+		if err != nil {
+			return nil, err
+		}
+		owned, err := skinOwnedPacket567(0, state.Character, state.Account)
+		if err != nil {
+			return nil, err
+		}
+		items, err := store.Items(ctx, role.ID)
+		if err != nil {
+			return nil, err
+		}
+		gold, err := store.Gold(ctx, role.ID)
+		if err != nil {
+			return nil, err
+		}
+		return []entryPacket{owned, {"odyssey_frame_inventory", 0, 13, gamewire.MainInventorySnapshot(items, gold)}}, nil
 	}
 	item, err := store.UseOdysseyKeepsake(context.Background(), role.ID, slot, id, time.Now())
 	if err != nil {

@@ -46,7 +46,7 @@ func (v *vaultSessionCN) apply(store *characters.Store, role int64, cmd, seq uin
 	return packets, err
 }
 
-func withVaultsCN(store *characters.Store, role int64, plan []entryPacket) ([]entryPacket, error) {
+func withVaultsCN(store *characters.Store, role int64, plan []entryPacket, migrated ...bool) ([]entryPacket, error) {
 	out := make([]entryPacket, 0, len(plan)+2)
 	for _, p := range plan {
 		if p.Name != "personal_vault_initialized" {
@@ -56,6 +56,9 @@ func withVaultsCN(store *characters.Store, role int64, plan []entryPacket) ([]en
 		p.Body = append(p.Body, 0)
 		out = append(out, p)
 		for _, space := range []byte{characters.SecondVaultSpace, characters.AccountVaultSpace} {
+			if space == characters.AccountVaultSpace && len(migrated) > 0 && migrated[0] {
+				continue
+			}
 			v, e := store.VaultPage(context.Background(), role, space)
 			if e != nil {
 				return nil, e

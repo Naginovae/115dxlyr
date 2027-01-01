@@ -18,7 +18,7 @@ func AvatarSourcePositions(items []characters.Item, clearEmpty bool) []byte {
 	}
 	found := false
 	for _, it := range items {
-		if it.Space != 3 || it.Slot >= parts || it.AvatarLook.Template == 0 || it.AvatarLook.Slot >= 0xffff-parts {
+		if it.Space != 3 || it.Slot >= parts || it.AvatarLook == nil || it.AvatarLook.Template == 0 || it.AvatarLook.Slot >= 0xffff-parts {
 			continue
 		}
 		binary.LittleEndian.PutUint16(b[2+it.Slot*3:], parts+it.AvatarLook.Slot)

@@ -35,7 +35,11 @@ func orderCatalogFixture(t *testing.T) (string, *pvf.Archive, catalog.Dungeons) 
 	if dir == "" {
 		t.Skip("requires the CN order dungeon catalog")
 	}
-	a, err := pvf.OpenScriptCache(filepath.Join(dir, "scripts.db"))
+	cache := filepath.Join(dir, "scripts.db")
+	if _, err := os.Stat(cache); os.IsNotExist(err) {
+		cache = filepath.Join(dir, "scripts-conquest.db")
+	}
+	a, err := pvf.OpenScriptCache(cache)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -350,12 +354,32 @@ func verifyOrderClear(t *testing.T, s *tutorial.Session, boss uint16) {
 	confirm := make([]byte, 48)
 	binary.LittleEndian.PutUint16(confirm, s.Actor)
 	binary.LittleEndian.PutUint16(confirm[2:], boss)
+	late, err := hex.DecodeString("01000b10000000003a0000000091000000398c900000000000600cbf00600cbf001400340018000000000000000000ffffffff0000000000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	binary.LittleEndian.PutUint16(late, s.Actor)
+	binary.LittleEndian.PutUint16(late[2:], boss)
+	if _, err := s.Handle(117, late); err == nil {
+		t.Fatal("extended confirmation before verified death")
+	}
 	handle(117, confirm)
 	binary.LittleEndian.PutUint32(death, uint32(boss))
 	handle(39, death, 39, 38, 115, 31)
 	handle(39, death, 39)
 	if !s.Completed || s.BossTarget != boss {
 		t.Fatal("ranked boss did not complete the dungeon")
+	}
+	handle(117, late, 115)
+	bad := bytes.Clone(late)
+	binary.LittleEndian.PutUint16(bad, s.Actor+1)
+	if _, err := s.Handle(117, bad); err == nil {
+		t.Fatal("accepted foreign actor")
+	}
+	bad = bytes.Clone(late)
+	binary.LittleEndian.PutUint16(bad[2:], boss+999)
+	if _, err := s.Handle(117, bad); err == nil {
+		t.Fatal("accepted unknown target")
 	}
 	result := handle(46, make([]byte, 64), 34, 37, 35)
 	repeat := handle(46, make([]byte, 64), 34, 37, 35)
@@ -366,4 +390,48 @@ func verifyOrderClear(t *testing.T, s *tutorial.Session, boss uint16) {
 	handle(70, nil, 70)
 	handle(71, []byte{0, 0}, 71)
 	handle(72, []byte{1, 2, 1}, 72)
+}
+
+// The real 56-byte C117 was captured after the boss death/clear notices in
+// map 100016614. Exercise exactly that authoritative state and rejects.
+func TestOrderLateCapturedBossCheck(t *testing.T) {
+	_, _, ds := orderCatalogFixture(t)
+	i := slices.IndexFunc(ds.Dungeons, func(d catalog.Dungeon) bool { return d.ID == 100005014 && d.MazeIndex == 0 })
+	if i < 0 {
+		t.Fatal("missing true captured maze")
+	}
+	d := ds.Dungeons[i]
+	b, err := hex.DecodeString("01000b10000000003a0000000091000000398c900000000000600cbf00600cbf001400340018000000000000000000ffffffff0000000000")
+	if err != nil || len(b) != 56 {
+		t.Fatal(len(b), err)
+	}
+	s := tutorial.Session{Dungeon: d, Room: d.Rooms[0], Actor: 1, Active: true, Loaded: true, Normal: true, Order: &catalog.OrderLootRoll{}, Dead: map[uint16]bool{}}
+	if _, err = s.Handle(117, b); err == nil {
+		t.Fatal("accepted before clear")
+	}
+	s.Completed = true
+	if _, err = s.Handle(117, b); err == nil {
+		t.Fatal("accepted without actual boss death")
+	}
+	s.Dead[4107] = true
+	for j := 0; j < 2; j++ {
+		p, err := s.Handle(117, b)
+		if err != nil || len(p) != 1 || p[0].ID != 115 || p[0].Name != "boss_check_replayed" {
+			t.Fatal(p, err)
+		}
+	}
+	if !s.Completed || s.BossTarget != 4107 || len(s.ResultPackets) != 0 {
+		t.Fatal("late acknowledgement changed settlement")
+	}
+	bad := bytes.Clone(b)
+	binary.LittleEndian.PutUint16(bad, 2)
+	if _, err = s.Handle(117, bad); err == nil {
+		t.Fatal("accepted foreign actor")
+	}
+	bad = bytes.Clone(b)
+	binary.LittleEndian.PutUint16(bad[2:], 4106)
+	s.Dead[4106] = true
+	if _, err = s.Handle(117, bad); err == nil {
+		t.Fatal("accepted different dead monster")
+	}
 }

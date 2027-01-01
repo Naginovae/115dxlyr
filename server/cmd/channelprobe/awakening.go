@@ -42,7 +42,7 @@ func prepareAwakening(store *characters.Store, r characters.Role, starter catalo
 	if err != nil {
 		return empty, err
 	}
-	identity, err := gamewire.UserInfoBasic565WithEquipment(uint16(r.ID), r.Name, r.Profession, r.PackedGrowth(), r.Level, items)
+	identity, err := gamewire.UserInfoBasic565WithEquipment(uint16(r.ID), r.Name, r.Profession, r.PackedGrowth(), r.Level, validatedMigratedLooks(items))
 	if err != nil {
 		return empty, err
 	}

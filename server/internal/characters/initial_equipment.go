@@ -14,6 +14,7 @@ var BodySlots = map[string]uint16{
 	"[shoulder]": 15, "[pants]": 16, "[shoes]": 17, "[waist]": 18,
 	"[amulet]": 19, "[wrist]": 20, "[ring]": 21,
 	"[support]": 22, "[magic stone]": 23, "[earring]": 25,
+	"[name tag]": 30,
 }
 
 func (s *Store) EnsureInitialEquipment(ctx context.Context, r Role, c catalog.Starter, g catalog.Gameplay) error {

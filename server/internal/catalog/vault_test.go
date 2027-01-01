@@ -45,7 +45,11 @@ func TestVaultCNSource(t *testing.T) {
 	if dir == "" {
 		t.Skip("set DNF_TEST_CATALOG_DIR to CN script cache")
 	}
-	a, e := pvf.OpenScriptCache(filepath.Join(dir, "scripts.db"))
+	cache := os.Getenv("DNF_TEST_SCRIPT_CACHE")
+	if cache == "" {
+		cache = filepath.Join(dir, "scripts.db")
+	}
+	a, e := pvf.OpenScriptCache(cache)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -55,7 +59,7 @@ func TestVaultCNSource(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	rules, e := ImportAccountVault(a, shop)
+	rules, e := ImportCNVault(a, shop)
 	if e != nil {
 		t.Fatal(e)
 	}

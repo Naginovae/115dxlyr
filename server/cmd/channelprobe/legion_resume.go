@@ -240,6 +240,14 @@ func (r *legionRecovery) restore(now time.Time, all map[uint16]catalog.LegionSol
 	if err = json.Unmarshal(entry.State, &c); err != nil {
 		return nil, fmt.Errorf("invalid legion checkpoint: %w", err)
 	}
+	// Older 56.7 checkpoints omitted the CTP phase deadline. Recover the
+	// exact source limit from the original entry time, not a fresh clock.
+	if apocalypseRouteSupported567(rule) && c.Step == legionFighting && c.ReadyAt.IsZero() && c.View.Phase >= 0 && int(c.View.Phase) < len(c.View.Stages) && !c.EnteredAt.IsZero() {
+		index := int(c.View.Stages[c.View.Phase].Index)
+		if index < len(rule.Timeouts) && rule.Timeouts[index] > 0 {
+			c.ReadyAt = c.EnteredAt.Add(time.Duration(rule.Timeouts[index]) * time.Second)
+		}
+	}
 	awards, err := c.validate(rule, entry, now)
 	if err != nil {
 		return nil, err
@@ -268,13 +276,18 @@ func (r *legionRecovery) restore(now time.Time, all map[uint16]catalog.LegionSol
 	case legionCleared:
 		// A boss died but the advance timer hadn't fired. Marking it
 		// playable again would allow duplicate operation awards.
-		if _, err = next.prepare(rule); err != nil {
+		if next.awaitingApocalypseGate() {
+			next.readyAt = time.Time{}
+		} else if _, err = next.advance(rule, legionOps{}); err != nil {
 			return nil, err
 		}
 	case legionFighting:
 		next.readyAt = c.ReadyAt
 		if !next.readyAt.IsZero() && !now.Before(next.readyAt) {
 			next.inScene = true
+			if next.content == 107 && next.view.Phase == 1 && apocalypseRouteSupported567(rule) {
+				apocalypseLatchClosed567(&next.view, now.Sub(c.EnteredAt))
+			}
 			noop := func() []gamewire.RaidPacket { return nil }
 			if _, err = next.returnToCamp(rule, legionOps{camp: noop, exit: noop}, gamewire.RaidPacket{}); err != nil {
 				return nil, err
@@ -284,6 +297,12 @@ func (r *legionRecovery) restore(now time.Time, all map[uint16]catalog.LegionSol
 			}
 		} else {
 			next.step, interrupted = legionReady, c.EnteredAt
+			if next.content == 107 && next.view.Phase == 1 && apocalypseRouteSupported567(rule) {
+				apocalypseLatchClosed567(&next.view, now.Sub(c.EnteredAt))
+				interrupted = time.Time{}
+				next.readyAt = time.Time{}
+				next.retryPending = true
+			}
 		}
 	case legionSelecting:
 		next.readyAt = c.ReadyAt
@@ -327,6 +346,11 @@ func (c legionCheckpoint) validate(rule catalog.LegionSolo, e characters.LegionR
 	if c.Step == legionCleared {
 		cleared++
 	}
+	if content == 107 {
+		if err := apocalypseValidatePath567(v); err != nil {
+			return nil, err
+		}
+	}
 	for i, stage := range v.Stages {
 		status := int32(0)
 		if int32(i) < cleared {
@@ -334,10 +358,13 @@ func (c legionCheckpoint) validate(rule catalog.LegionSolo, e characters.LegionR
 		} else if int32(i) > v.Phase {
 			status = 2
 		}
+		if content == 107 {
+			status = apocalypseStageExpected567(v, int32(i), c.Step == legionCleared)
+		}
 		if stage.Status != status || int(stage.Index) >= len(rule.Maps) || rule.Maps[stage.Index].ID != stage.Dungeon ||
 			content != 101 && order[i] != stage.Index || content == 101 && !slices.Contains(order, stage.Index) ||
 			slices.ContainsFunc(v.Stages[:i], func(s gamewire.LegionStage) bool { return s.Index == stage.Index }) ||
-			content == 107 && ((status == 1 && v.PhaseMarks[i] != 1) || (status != 1 && v.PhaseMarks[i] != 0)) {
+			content == 107 && ((status == 1 && v.PhaseMarks[i] != 1) || (status != 1 && (v.PhaseMarks[i] != 0 || v.ClearMilliseconds[i] != 0))) {
 			return nil, fmt.Errorf("invalid legion checkpoint stage %d", i)
 		}
 	}
@@ -359,7 +386,7 @@ func (c legionCheckpoint) validate(rule catalog.LegionSolo, e characters.LegionR
 		_, valid := rule.WithDifficulty(v.Choice)
 		if !reselect && (!valid || c.Last != legionLastPhase(content, v.Choice)) ||
 			content == 106 && v.Submode != 1 && !slices.Contains(rule.HPMultiples, v.Submode) ||
-			content == 107 && (v.Role > 2 || (cleared > 0) != (v.Role != 0)) {
+			content == 107 && (v.Role > 2 || cleared > 0 && v.Role == 0) {
 			return nil, fmt.Errorf("invalid legion difficulty or role")
 		}
 	} else if c.Last != int32(len(order)-1) || content == 105 && v.Choice != 0 {

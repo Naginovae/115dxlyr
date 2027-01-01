@@ -175,6 +175,14 @@ func (c *Conquest) readRoom(idx raidStartIndex, stage int, d *Dungeon, r *Room, 
 		r.Source, err = ResolveScript(idx.archive, name)
 	} else {
 		switch d.ID {
+		case 100000747, 100000748, 100000749, 100000750, 100000751, 100000752, 100000753, 100000754, 100000755, 100000756, 100000757, 100000758:
+			if c.Content != 33 || idx.archive.Snapshot().Checksum != WorldBoss567Source {
+				return fmt.Errorf("world boss map source mismatch")
+			}
+			r.Source, err = worldBossMap567(idx.archive, r.ID, name)
+			if !slices.Contains(c.IndexedOnly, r.ID) {
+				c.IndexedOnly = append(c.IndexedOnly, r.ID)
+			}
 		case 100004136, 100004531, 100003630, 100005013:
 			raw, e := idx.archive.CachedRule(fmt.Sprintf("conquest-map-v1-%d", r.ID))
 			if e != nil {
@@ -196,6 +204,21 @@ func (c *Conquest) readRoom(idx raidStartIndex, stage int, d *Dungeon, r *Room, 
 		return err
 	}
 	pos := [2]byte{r.X, r.Y}
+	// World Boss is authored as a timed damage contest; the CTP explicitly
+	// identifies its target even though the map row has no [boss] rank tag.
+	// Do not add or replace a monster: recognize only the exact existing actor.
+	if c.Content == 33 && pos == d.Boss {
+		found := 0
+		for i := range r.Monsters {
+			if slices.Contains(c.Stages[stage].Bosses, r.Monsters[i].Template) {
+				r.Monsters[i].Rank = 3
+				found++
+			}
+		}
+		if found != 1 {
+			return fmt.Errorf("invalid world boss target count %d", found)
+		}
+	}
 	var actor uint32
 	rank := byte(2)
 	switch c.Content {

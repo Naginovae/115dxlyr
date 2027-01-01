@@ -362,12 +362,26 @@ func processUpgradeTicket80(ctx context.Context, store *characters.Store, cat *c
 		return failUpgrade(out, "load items: %v", err)
 	}
 	source, ok := findSlotItem(items, 0, uint16(req.SourceSlot))
-	if !ok || source.ID != 0 || source.Template == 0 {
-		if characters.IsSharedSlotCN(uint16(req.SourceSlot)) {
-			return rejectUpgrade(out, false, "shared material unavailable at slot %d", req.SourceSlot)
+	if slot := uint16(req.SourceSlot); characters.IsSharedSlotCN(slot) {
+		template := characters.SharedMaterialIDsCN()[slot-characters.FirstSharedMaterialSlotCN]
+		mappedSlot, e := store.CNMaterialSlot(ctx, template)
+		if e != nil {
+			return failUpgrade(out, "read shared upgrade material slot: %v", e)
 		}
+		if ok || mappedSlot != slot || !cat.IsPaidMaterial(catalog.UpgradeMode(req.Mode), template, req.Safe) {
+			return rejectUpgrade(out, false, "invalid shared upgrade material at slot %d", slot)
+		}
+		balances, e := store.SharedMaterialsCN(ctx, roleID)
+		if e != nil {
+			return failUpgrade(out, "read shared upgrade material balance: %v", e)
+		}
+		source = characters.Item{Slot: slot, Template: template, Quantity: balances[slot-characters.FirstSharedMaterialSlotCN]}
+		ok = true
+	}
+	if !ok || source.ID != 0 || source.Template == 0 {
+
 		if int(req.SourceSlot) >= 363 {
-			return rejectUpgrade(out, true, "shared-material paid upgrade source slot %d not implemented", req.SourceSlot)
+			return rejectUpgrade(out, true, "unrecognized paid upgrade source slot %d", req.SourceSlot)
 		}
 		if req.Safe {
 			return rejectUpgrade(out, false, "Safe upgrade requires an owned safe upgrade material")
@@ -471,6 +485,9 @@ func processUpgradeTicket80(ctx context.Context, store *characters.Store, cat *c
 		q, qerr := cat.RequirePaid(catalog.UpgradeMode(req.Mode), growth.Reinforcement, equipRule, true, req.Safe, upgradeTicketFailureCounter(targetBefore, growth.Reinforcement))
 		if qerr != nil {
 			return rejectUpgrade(out, false, "%v", qerr)
+		}
+		if q.Count == 0 || source.Template != q.Material && source.Template != q.AlternativeMaterial {
+			return rejectUpgrade(out, false, "incorrect paid-upgrade material %d", source.Template)
 		}
 		quote = &q
 		st := catalog.UpgradeStep{FailureWeight: q.Outcome.FailureWeight, Penalty: q.Outcome.Penalty, Decrease: q.Outcome.Decrease}
@@ -715,6 +732,14 @@ func processUpgradeTicket80(ctx context.Context, store *characters.Store, cat *c
 			if it.ID == 0 && it.Template != 0 {
 				stacks[it.Slot] = stackState{template: it.Template, quantity: it.Quantity}
 			}
+		}
+		balances, err := store.SharedMaterialsCN(ctx, roleID)
+		if err != nil {
+			return failUpgrade(out, "read shared destruction reward balances: %v", err)
+		}
+		for i, template := range characters.SharedMaterialIDsCN() {
+			slot := uint16(characters.FirstSharedMaterialSlotCN + i)
+			stacks[slot] = stackState{template: template, quantity: balances[i]}
 		}
 		for _, d := range stackables {
 			delete(stacks, d.Slot)

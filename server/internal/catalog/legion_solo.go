@@ -259,6 +259,21 @@ func (idx raidStartIndex) legionSolo(content uint16, name, operation string, blo
 		l.Timeouts = append(l.Timeouts, seconds)
 		l.KeepMasks = append(l.KeepMasks, legionKeepMask(content, d.Source.Cells))
 	}
+	// Actual 56.7.15 Apocalypse CTP has these phase clocks in every
+	// operation (index 1,2,3,5), rather than a DGN dungeon-timeout entry.
+	// Verified raw SHA256 927ec9b0266ddc2818671f85ef4270917b7d4b43149051a2b65bfcf62dd0dbdd.
+	if content == 107 && idx.archive.Snapshot().Checksum == "3e524fac80d5c14ab0f81bf307249d3cfa99077db7d5c552681a4d7fb58170a7" {
+		ids := []uint32{100005112, 100004995, 100005057, 100004918, 100005111, 100004994}
+		if len(l.Maps) != len(ids) {
+			return l, fmt.Errorf("unexpected Apocalypse CTP phase count")
+		}
+		for i, id := range ids {
+			if l.Maps[i].ID != id {
+				return l, fmt.Errorf("unexpected Apocalypse phase map %d", i)
+			}
+		}
+		l.Timeouts = []uint32{90, 300, 300, 300, 600, 600}
+	}
 	last := section(block, "[last phase]")
 	if len(last) != 1 || last[0].Value < 0 {
 		return l, fmt.Errorf("missing last phase")

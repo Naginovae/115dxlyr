@@ -61,10 +61,29 @@ func (s *Session) Settlement(id uint16, b []byte) ([]Packet, error) {
 			duration = uint32(time.Since(s.StartedAt).Milliseconds())
 		}
 		gain, e := s.Gameplay.ClearExperience(s.Dungeon)
+		if s.Dungeon.SeaRoute567() && s.Dungeon.NoExperience {
+			gain, e = 0, nil
+		}
 		if e != nil {
 			return nil, e
 		}
-		gain = uint32(min(s.Store.CombatXP(context.Background(), s.Role, uint64(gain)), uint64(^uint32(0))))
+		clearXP := s.Store.CombatXP(context.Background(), s.Role, uint64(gain))
+		if gain > 0 && s.GuildProgressRules != nil && s.Normal && !s.Odyssey && !s.CinematicOnly && !s.Dungeon.NoExperience {
+			currentXP, err := s.Store.TotalExperience(context.Background(), s.Role)
+			if err != nil {
+				return nil, err
+			}
+			if capXP := s.Gameplay.ExperienceForLevel(115); currentXP < capXP {
+				bonus, err := s.Store.GuildClearExperiencePercent(context.Background(), s.Role, s.GuildProgressRules, time.Now())
+				if err != nil {
+					return nil, err
+				}
+				if bonus > 0 {
+					clearXP = min(clearXP+uint64(gain)*uint64(bonus)/100, capXP-currentXP)
+				}
+			}
+		}
+		gain = uint32(min(clearXP, uint64(^uint32(0))))
 		key := fmt.Sprintf("tutorial-clear:%s:%d:%d", s.Gameplay.Source.Checksum, s.Role, s.Dungeon.ID)
 		if s.Normal {
 			key = fmt.Sprintf("dungeon-clear:%s:%d:%d:%s", s.Gameplay.Source.Checksum, s.Role, s.Dungeon.ID, s.Run)
@@ -178,7 +197,7 @@ func (s *Session) Settlement(id uint16, b []byte) ([]Packet, error) {
 }
 
 func (s *Session) cardsEnabled() bool {
-	return s.Normal && !s.Odyssey && s.Dungeon.QuestID == 0 && s.Gameplay != nil && !s.Gameplay.ClearDisabled(s.Dungeon)
+	return s.Normal && !s.Odyssey && !s.Dungeon.SeaRoute567() && s.Dungeon.QuestID == 0 && s.Gameplay != nil && !s.Gameplay.ClearDisabled(s.Dungeon)
 }
 
 func (s *Session) ClaimCard() ([]Packet, error) {

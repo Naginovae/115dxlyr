@@ -30,6 +30,7 @@ namespace EpicRoad {
         }
         internal static int Run(string[] args) {
             var root=Path.GetFullPath(args[0]);
+            if(args.Length>=2&&args[1]=="--daf-only")return DafChecks.Run(root,args.Length>=3?args[2]:null);
             string scratch=Path.Combine(root,@"tmp\desktop567","trial-"+Guid.NewGuid().ToString("N"));
             var app=new LocalEngine(root);
             if(args.Length==3 && args[1]=="--fresh-install") {

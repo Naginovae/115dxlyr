@@ -31,9 +31,17 @@ func sendHotkeysCN(send hotkeySenderCN, group byte, pair characters.HotkeysCN) e
 }
 
 func restoreHotkeysCN(ctx context.Context, store *characters.Store, role int64, send hotkeySenderCN) error {
-	// Restore both lock groups even when empty, so reselecting a different
-	// character clears any locks left in the client by the previous role.
-	for _, group := range []byte{3, 4, 7, 19, 20} {
+	return restoreHotkeysForVersionCN(ctx, store, role, send, false)
+}
+
+func restoreHotkeysForVersionCN(ctx context.Context, store *characters.Store, role int64, send hotkeySenderCN, characterSettingsOwnsLocks bool) error {
+	groups := []byte{3, 4, 7}
+	if !characterSettingsOwnsLocks {
+		groups = append(groups, 19, 20)
+	}
+	// 56.7.15 restores character options 19/20 through N2821. Never
+	// overwrite that snapshot with a second N2822 from the older store.
+	for _, group := range groups {
 		state, err := store.LoadHotkeysCN(ctx, role, group)
 		if err != nil {
 			return fmt.Errorf("load keyboard group %d: %w", group, err)

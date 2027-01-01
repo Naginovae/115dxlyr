@@ -65,11 +65,12 @@ type ArmoryReplacement struct {
 }
 
 type ArmoryChange struct {
-	HolySet      uint32
-	Replacements []ArmoryReplacement
-	Creations    []ArmoryCreation
-	Gold         uint32
-	Materials    []DungeonEntryCost
+	HolySet           uint32
+	FirstHolyPhysical bool
+	Replacements      []ArmoryReplacement
+	Creations         []ArmoryCreation
+	Gold              uint32
+	Materials         []DungeonEntryCost
 }
 
 // ChangeArmoryOnce validates the current equipment under the same write
@@ -123,6 +124,9 @@ func (s *Store) ChangeArmoryOnce(ctx context.Context, role int64, key string, re
 	if err != nil {
 		return err
 	}
+	if change.FirstHolyPhysical && (holy != 0 || change.HolySet == 0 || len(change.Replacements) < 5 || len(change.Replacements) > 11 || change.Gold != 0 || len(change.Materials) != 0 || len(change.Creations) != 0) {
+		return fmt.Errorf("invalid first holy physical plan")
+	}
 	if change.HolySet != 0 {
 		holy = change.HolySet
 	}
@@ -160,7 +164,11 @@ func (s *Store) ChangeArmoryOnce(ctx context.Context, role int64, key string, re
 				return err
 			}
 		}
-		if base[it.Template] == 0 {
+		if change.FirstHolyPhysical {
+			if base[r.Target] != holy || base[it.Template] != 0 || it.Space != 3 {
+				return fmt.Errorf("invalid first holy replacement")
+			}
+		} else if base[it.Template] == 0 {
 			if err = armoryUpdate(ctx, tx, `INSERT INTO character_armory_item(character_id,item_id,quantity) VALUES(?,?,1)
     ON CONFLICT(character_id,item_id) DO UPDATE SET quantity=quantity+1 WHERE quantity<?`, role, it.Template, r.Maximum); err != nil {
 				return err

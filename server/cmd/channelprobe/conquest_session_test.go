@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -80,6 +81,9 @@ func TestConquestAllCourses(t *testing.T) {
 		for variant := 0; variant < max(2, combinations, len(x.rule.Rotations)); variant++ {
 			t.Run(fmt.Sprintf("%d_%d", x.rule.Content, variant), func(t *testing.T) {
 				course := *x
+				if course.rule.Content == 32 {
+					course.nightmareNative = true
+				}
 				r := &course.rule
 				r.Stages = slices.Clone(r.Stages)
 				draw := variant
@@ -343,21 +347,67 @@ func TestConquestAllCourses(t *testing.T) {
 				if s.phase != conquestCleared || s.scene == nil || !s.scene.RaidRoomCleared || r.Content == 37 && s.view.ClearedFloors != 4 {
 					t.Fatalf("no clear: phase %d stage %d", s.phase, s.stage)
 				}
-				if r.Content == 32 && (s.view.KillScore != 1000000 || s.view.TimePenalty != -int32(now.Sub(s.start).Seconds())) {
+				if r.Content == 32 && (s.view.KillScore != 1000000 || s.view.TimePenalty != catalog.NightmareTimePenalty(now.Sub(s.start).Milliseconds(), r.ActionPointTimePenalty)) {
 					t.Fatal("challenge score", s.view.KillScore, s.view.TimePenalty)
 				}
 				mail, e := store.PendingCNMail(t.Context(), role.ID, true)
-				if e != nil || len(mail) == 0 {
+				if e != nil || r.Content != 32 && len(mail) == 0 || r.Content == 32 && len(mail) != 0 {
 					t.Fatal("no mail", e)
 				}
 				if p := send(1646, nil); len(p) < 3 || p[0].ID != 34 || p[1].ID != 35 {
 					t.Fatal("wrong result packets")
 				}
-				send(1646, nil)
+				replay := send(1646, nil)
+				if r.Content == 32 && len(replay) != 0 {
+					t.Fatal("duplicate result reopened card UI")
+				}
 				if again, e := store.PendingCNMail(t.Context(), role.ID, true); e != nil || len(again) != len(mail) {
 					t.Fatal("result replay", e)
 				}
-				send(42, nil)
+				if r.Content == 32 {
+					nav := make([]byte, 16)
+					nav[0], nav[1] = 2, 2
+					if p := send(72, nav); len(p) != 1 || p[0].ID != 72 || p[0].Body[1] != 2 || s.phase != conquestRewarded {
+						t.Fatal("state2 confirmation exited")
+					}
+					if variant == 1 {
+						nav[0], nav[1] = 1, 0
+						bad := slices.Clone(nav)
+						bad[15] = 1
+						if _, e := s.handle(now, client, 72, bad); e == nil {
+							t.Fatal("invalid F10 tail accepted")
+						}
+						oldRun := s.run
+						now = now.Add(time.Second)
+						p := send(72, nav)
+						if len(p) == 0 || p[0].ID != 72 || p[0].Body[2] != 0 || s.run == oldRun || s.paid || s.phase != conquestCountdown {
+							t.Fatal("F10 did not create fresh unpaid entry")
+						}
+						if _, e := s.handle(now, client, 72, nav); e == nil {
+							t.Fatal("duplicate F10 accepted")
+						}
+						now = s.timer()
+						if _, e := s.onTime(now, client); e != nil || s.scene == nil || !s.paid {
+							t.Fatal("F10 fresh entry", e)
+						}
+						send(42, nil)
+						send(13, nil)
+					} else {
+						send(42, nil)
+						raw, e := hex.DecodeString("dd000000010000005802fa0005dd000000010000000000000000000000000000")
+						if e != nil {
+							t.Fatal(e)
+						}
+						if p, e := town.Handle(36, raw); e != nil || len(p) != 3 || town.Position.Y != 264 {
+							t.Fatal("stage60 F12 confirmation", p, town.Position, e)
+						}
+						if _, e = town.Handle(36, raw); e == nil {
+							t.Fatal("duplicate F12 confirmation")
+						}
+					}
+				} else {
+					send(42, nil)
+				}
 				if s.key != 0 || s.scene != nil || town.Position.Area != r.Recruiting.Area || role.FatigueUsed != r.Fatigue {
 					t.Fatal("bad return", town.Position)
 				}

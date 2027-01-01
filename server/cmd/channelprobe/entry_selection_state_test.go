@@ -45,3 +45,48 @@ func TestSelectionStateSnapshotsOrderAndBodies(t *testing.T) {
 		t.Fatalf("ui guide snapshot = kind %d id %d body %x", guide.Kind, guide.ID, guide.Body)
 	}
 }
+
+func TestSelectionArmoryThenGuide567(t *testing.T) {
+	plan, err := withSelectionStateSnapshots([]entryPacket{{Name: "selection", Kind: 1, ID: 4}}, 115, nil, []byte{16, 50, 51, 52, 54, 57, 62, 64, 65, 66})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []byte{10, 16, 50, 51, 52, 54, 57, 62, 64, 65, 66, 0, 0, 0, 0, 0}
+	for _, enabled := range []bool{false, true} {
+		initial, deferred := deferSelectionUIGuide567(plan, enabled)
+		var ids []uint16
+		var body []byte
+		send := func(p entryPacket) bool {
+			ids = append(ids, p.ID)
+			if p.ID == 426 {
+				body = p.Body
+			}
+			return true
+		}
+		for _, p := range initial {
+			send(p)
+		}
+		var armory func() bool
+		if enabled {
+			armory = func() bool { return send(entryPacket{Kind: 0, ID: 2610}) }
+		}
+		if !sendSelectionArmoryThenGuide567(armory, deferred, send) {
+			t.Fatal("selection send failed")
+		}
+		if !bytes.Equal(body, want) {
+			t.Fatalf("guide body changed: %x", body)
+		}
+		if enabled {
+			if len(ids) != 5 || ids[3] != 2610 || ids[4] != 426 {
+				t.Fatalf("armory and guide order: %v", ids)
+			}
+		} else if len(ids) != 4 || ids[3] != 426 {
+			t.Fatalf("disabled/legacy guide order: %v", ids)
+		}
+	}
+	_, deferred := deferSelectionUIGuide567(plan, true)
+	called := false
+	if sendSelectionArmoryThenGuide567(func() bool { return false }, deferred, func(entryPacket) bool { called = true; return true }) || called {
+		t.Fatal("sent guide after failed armory")
+	}
+}

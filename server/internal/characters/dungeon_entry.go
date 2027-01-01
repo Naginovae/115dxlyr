@@ -161,6 +161,7 @@ func planDungeonMaterials(ctx context.Context, tx *sql.Tx, role int64, costs []D
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
+	rows.Close()
 	var missing []string
 	for _, cost := range costs {
 		if cost.Amount == 0 || len(cost.Alternatives) == 0 {

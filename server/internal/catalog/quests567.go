@@ -18,7 +18,7 @@ func (d QuestDefinition) RoadSeeking567() bool {
 // reinstalls its validated definitions after the baseline removals.
 func (q *QuestCatalog) HiddenQuest567(id uint32) bool {
 	switch id {
-	case 26579:
+	case 23143, 23157, 26579:
 		return q != nil && q.Quests[PrimevalRoadMaterialQuest].RoadSeeking567()
 	case Destiny3Intro, Destiny3Visit, Destiny3Clear:
 		return q != nil && q.Quests[PrimevalRoadMaterialQuest].RoadSeeking567() && !q.Quests[id].Destiny3Active()
@@ -42,11 +42,11 @@ func ApplyQuests567(q *QuestCatalog, a *pvf.Archive) error {
 	if err != nil {
 		return err
 	}
-	removed := []uint32{26579, Destiny3Intro, Destiny3Visit, Destiny3Clear}
+	removed := []uint32{23143, 23157, 26579, Destiny3Intro, Destiny3Visit, Destiny3Clear}
 	index := map[uint32]string{}
 	for _, r := range rows {
 		switch r.ID {
-		case PrimevalRoadIntro, 26588, PrimevalRoadMaterialQuest, 26579, Destiny3Intro, Destiny3Visit, Destiny3Clear:
+		case PrimevalRoadIntro, 26588, PrimevalRoadMaterialQuest, 23143, 23157, 26579, Destiny3Intro, Destiny3Visit, Destiny3Clear:
 			if _, ok := index[r.ID]; ok {
 				return fmt.Errorf("duplicate quest %d in 56.7.15", r.ID)
 			}

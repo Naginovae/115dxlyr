@@ -17,6 +17,7 @@ namespace EpicRoad {
     internal sealed class Desktop {
         internal readonly Window View;
         readonly LocalEngine app;
+        readonly DafManager daf;
         readonly bool existingSave;
         LocalProfile signed;
         bool busy, registering, launching;
@@ -32,12 +33,14 @@ namespace EpicRoad {
             this.app=app;
             using (Stream s=Assembly.GetExecutingAssembly().GetManifestResourceStream("Desktop.xaml"))
                 View=(Window)XamlReader.Load(s);
+            daf=new DafManager(app,message=>Note(message));
             existingSave=File.Exists(app.Profiles.Database("default"));
             B("Legacy").Visibility=existingSave ? Visibility.Visible : Visibility.Collapsed;
             User.Text=string.IsNullOrEmpty(app.Prefs.account) ? (existingSave ? LocalProfiles.Original : "") : app.Prefs.account;
             User.TextChanged+=(s,e)=>Hint();
             B("Switch").Click+=(s,e)=> {
                 if (signed!=null) {
+                    daf.EndSession();
                     signed=null;
                     Form(false);
                     Note("已退出账号。服务端可独立运行，切换存档前请先停止服务端。");
@@ -53,6 +56,7 @@ namespace EpicRoad {
             B("Start").Click+=(s,e)=>ServerStart();
             B("Stop").Click+=(s,e)=>ServerStop();
             B("Game").Click+=(s,e)=>Client();
+            B("RapidFire").Click+=(s,e)=>daf.Edit(View);
             B("GM").Click+=(s,e)=>Run("正在打开 GM 工具…",()=>{
                 app.OpenGM(signed);return "GM 将在浏览器打开，发放前请核对账号和角色。";
             });
@@ -62,9 +66,9 @@ namespace EpicRoad {
             timer.Tick+=(s,e)=>Update();
             View.Closing+=(s,e)=> {
                 if (busy) { e.Cancel=true; Note("正在处理，请稍后关闭。"); }
-                else timer.Stop();
+                else {timer.Stop();daf.Dispose();}
             };
-            View.Loaded+=(s,e)=> {Fit();timer.Start(); if (User.Text.Length>0) Secret.Focus(); else User.Focus();};
+            View.Loaded+=(s,e)=> {Fit();timer.Start();daf.Start(); if (User.Text.Length>0) Secret.Focus(); else User.Focus();};
             Form(User.Text.Length==0 || (User.Text==LocalProfiles.Original && !app.Profiles.Exists(LocalProfiles.Original)));
             Update();
         }
@@ -169,6 +173,7 @@ namespace EpicRoad {
                 B("Stop").IsEnabled=!busy && on;
                 B("Game").IsEnabled=!busy && !pending && !other && !launching && signed!=null;
                 B("GM").IsEnabled=!busy && !pending && !other && signed!=null;
+                B("RapidFire").IsEnabled=!busy && signed!=null;
                 if (same) T("SaveName").Text=label+"   ·   已就绪";
             } catch(Exception ex) { Note(ex.Message,true); }
         }
@@ -191,14 +196,23 @@ namespace EpicRoad {
             ServerInfo s=app.Live();
             if(s==null) {Update();return;}
             if(MessageBox.Show(View,"停止后，当前连接的游戏会下线。确定停止本地服务端吗？","停止服务端",MessageBoxButton.YesNo,MessageBoxImage.Question, MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+            daf.EndSession();
             Run("正在保存角色状态并关闭服务…",()=>{app.Stop(s);return "服务端已停止。";});
         }
         void Client() {
             if(signed==null)return;
             if((string.IsNullOrWhiteSpace(app.Prefs.client) || !File.Exists(Path.Combine(app.Prefs.client,"DNF.exe"))) && !Choose())return;
             Run("正在准备服务端与客户端…",()=>{
-                var process=app.Play(signed);
+                Process process;
+                try {
+                    process=app.Play(signed,live=>View.Dispatcher.Invoke(new Action(()=>{
+                        try {daf.Prepare(live,app.Prefs.client);}
+                        catch(Exception ex){daf.EndSession();Note("连发会话未绑定："+ex.Message,true);}
+                    })));
+                    View.Dispatcher.Invoke(new Action(()=>daf.BindConsole(process.Id)));
+                } catch {View.Dispatcher.Invoke(new Action(()=>daf.EndSession()));throw;}
                 if(process.WaitForExit(1800)) {
+                    View.Dispatcher.Invoke(new Action(()=>daf.EndSession()));
                     int rc=process.ExitCode; process.Dispose();
                     if(rc!=0)throw new InvalidOperationException("客户端启动失败，退出码 "+rc+"。请核对客户端目录和版本。");
                 } else {
@@ -207,6 +221,7 @@ namespace EpicRoad {
                         process.WaitForExit(); int code=process.ExitCode; process.Dispose();
                         View.Dispatcher.BeginInvoke(new Action(()=>{
                             launching=false;
+                            daf.EndSession();
                             if (code!=0) Note("客户端已退出，退出码 "+code+"。请核对版本与运行日志。",true);
                             Update();
                         }));
