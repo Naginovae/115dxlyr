@@ -186,7 +186,16 @@ func deferSelectionSupplementalInventory567(plan []entryPacket) ([]entryPacket, 
 			actorDetail = true
 		}
 		if space, ok := wanted[p.Name]; ok {
-			if seen[p.Name] || p.Kind != 0 || p.ID != 13 || len(p.Body) < 5 || p.Body[0] != space {
+			// Vault snapshots carry a five-byte header, while the native
+			// space47 snapshot has only space:u8,count:u16 before its
+			// fixed 212B item rows. Empty jade inventory is exactly 3B,
+			// and must still clear the last selected role's stale bag.
+			valid := len(p.Body) >= 5 && p.Body[0] == space
+			if space == 47 {
+				valid = len(p.Body) >= 3 && p.Body[0] == space &&
+					len(p.Body) == 3+212*int(binary.LittleEndian.Uint16(p.Body[1:3]))
+			}
+			if seen[p.Name] || p.Kind != 0 || p.ID != 13 || !valid {
 				return nil, nil, fmt.Errorf("invalid supplemental selection inventory %s", p.Name)
 			}
 			seen[p.Name] = true

@@ -363,13 +363,12 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 					t.Fatal("receipt", count, err)
 				}
 				mail, err := store.PendingCNMail(ctx, role.ID, true)
-				if err != nil || len(mail) == 0 {
-					t.Fatal("no mail", err)
+				if err != nil || len(mail) != 0 {
+					t.Fatal("unexpected mail in empty inventory", mail, err)
 				}
-				for _, letter := range mail {
-					if err = store.ClaimCNMail(ctx, role.ID, []uint64{letter.ID}, true); err != nil {
-						t.Fatal("claim", letter.Attachment, err)
-					}
+				rows, e := store.Items(ctx, role.ID)
+				if e != nil || len(rows) == 0 {
+					t.Fatal("no direct assets", rows, e)
 				}
 				t.Logf("raid %d: %d battles, %d mails, fame %d, tickets %v, fatigue %d", id, total, len(mail), first.MinimumFame, tickets, first.EntryFatigue)
 			})
@@ -397,17 +396,35 @@ func TestSoloRaidFromCreateToMailbox(t *testing.T) {
 			t.Fatal(id, err)
 		}
 		mails, err := store.PendingCNMail(t.Context(), role.ID, true)
-		if err != nil || len(mails) == 0 {
-			t.Fatal(id, err)
+		if err != nil || len(mails) != 0 {
+			t.Fatal(id, mails, err)
 		}
-		for _, letter := range mails {
-			if letter.Attachment.Template == l.Reward {
-				t.Fatal("unresolved legion recipe")
-			}
-			if err = store.ClaimCNMail(t.Context(), role.ID, []uint64{letter.ID}, true); err != nil {
-				t.Fatal(id, err)
-			}
-		}
+		assertSoloDirectAssets(t, store, role.ID, run.result)
 		t.Logf("legion %d: item %d x%d, fatigue %d, limit %d", id, l.Reward, l.Quantity, l.Fatigue, l.Limit)
+	}
+}
+
+func assertSoloDirectAssets(t *testing.T, store *characters.Store, role int64, awards []characters.MailAttachment) {
+	t.Helper()
+	items, e := store.Items(t.Context(), role)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got := map[uint32]uint32{}
+	for _, it := range items {
+		if it.ID > 0 {
+			got[it.Template]++
+		} else {
+			got[it.Template] += it.Quantity
+		}
+	}
+	want := map[uint32]uint32{}
+	for _, a := range awards {
+		want[a.Template] += a.Count
+	}
+	for id, n := range want {
+		if got[id] < n {
+			t.Fatalf("missing actual reward %d got=%d want=%d", id, got[id], n)
+		}
 	}
 }
