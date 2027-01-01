@@ -13,6 +13,9 @@ type QuestDefinition struct {
 	// Loading a serialized quest catalog alone must never enable a live event.
 	primevalRoadActive     bool
 	ascension567Active     bool
+	story21029Active       bool
+	engravedQuest567       bool
+	lateStory567           bool
 	ID                     uint32      `json:"id"`
 	Script                 Script      `json:"script"`
 	MinimumLevel           uint32      `json:"minimum_level"`

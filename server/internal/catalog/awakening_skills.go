@@ -195,7 +195,14 @@ func awakeningCap(cells []pvf.Token, growth, stage byte) (int32, error) {
 // AwakeningSkills is the cumulative *free* floor to merge into both skill
 // pages. The caller keeps higher purchased ranks. The source has a separate
 // PvP list, which must not grant skills in the ordinary town.
-func (p Profession) AwakeningSkills(growth, stage, level byte) ([]Skill, error) {
+func (p Profession) AwakeningSkills(growth, stage, level byte, skillmasterBonus ...int) ([]Skill, error) {
+	bonus := 0
+	if len(skillmasterBonus) > 0 {
+		bonus = skillmasterBonus[0]
+	}
+	if bonus < 0 || bonus > 255 {
+		return nil, fmt.Errorf("invalid skillmaster bonus")
+	}
 	if stage == 0 {
 		return nil, nil
 	}
@@ -251,10 +258,7 @@ func (p Profession) AwakeningSkills(growth, stage, level byte) ([]Skill, error) 
 		if err != nil {
 			return nil, err
 		}
-		if required > int32(level) {
-			continue
-		}
-		fixed, err := awakeningFixedRank(def.Cells, int32(level)-required, cap)
+		fixed, err := awakeningFixedRank(def.Cells, int32(level)-required, cap, int32(bonus))
 		if err != nil {
 			return nil, fmt.Errorf("skill %d: %w", key, err)
 		}
@@ -270,7 +274,7 @@ func (p Profession) AwakeningSkills(growth, stage, level byte) ([]Skill, error) 
 	return out, nil
 }
 
-func awakeningFixedRank(cells []pvf.Token, delta, cap int32) (byte, error) {
+func awakeningFixedRank(cells []pvf.Token, delta, cap int32, skillmasterBonus ...int32) (byte, error) {
 	start, end := -1, -1
 	for i, t := range cells {
 		if t.Type != 3 {
@@ -296,7 +300,14 @@ func awakeningFixedRank(cells []pvf.Token, delta, cap int32) (byte, error) {
 	if e1 != nil || e2 != nil || e3 != nil || step <= 0 || add <= 0 || contract < 0 || contract > 1 {
 		return 0, fmt.Errorf("invalid fixed skill rule")
 	}
-	// This server has no verified skill-master contract bonus.
+	// Only explicit source fixed-skill contract rules get the currently active
+	// source-backed skillmaster bonus; learned ranks and SP are untouched.
+	if contract == 1 && len(skillmasterBonus) > 0 {
+		delta += skillmasterBonus[0]
+	}
+	if delta < 0 {
+		return 0, nil
+	}
 	rank := min(int64(cap), 1+int64(delta/step)*int64(add))
 	if rank < 1 || rank > 255 {
 		return 0, fmt.Errorf("invalid fixed skill rank")

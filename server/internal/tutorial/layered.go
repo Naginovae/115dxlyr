@@ -15,6 +15,9 @@ func (s *Session) changeLayer(b []byte) ([]Packet, error) {
 	if !s.Active || !s.Loaded || s.Completed || len(b) != 128 || b[10] != 1 || (!s.Odyssey && b[104] != 4) || b[0] != s.Room.X || b[1] != s.Room.Y {
 		return nil, fmt.Errorf("invalid same-cell layer transition")
 	}
+	if s.Dungeon.ID == catalog.EpilogueDungeon567 && s.Dungeon.QuestID == catalog.EpilogueQuest567 && !s.EpilogueMovies567[s.Room.ID] {
+		return nil, fmt.Errorf("epilogue movie end not recorded")
+	}
 	var layers []catalog.Room
 	var baseID uint32
 	for _, r := range s.Dungeon.Rooms {

@@ -15,11 +15,14 @@ type conquestRegistration struct {
 }
 
 var conquestRegistrations = [...]conquestRegistration{
+	{30, 32, 42, 2627, 21},  // source-bound Dream Tower
+	{40, 47, 98, 2953, 132}, // source-bound Ember
 	{24, 27, 45, 2622, 126}, // Moon Lake
 	{25, 31, 41, 2621, 116}, // Azure Main
 	{26, 30, 40, 2612, 60},  // Temple of Death
 	{31, 35, 78, 2695, 32},  // Nightmare weekly
-	{32, 36, 79, 2699, 44},  // Nightmare challenge
+	{32, 36, 79, 2699, 44},
+	{33, 39, 82, 2764, 20},  // World Boss (old native C12 mode=39, C2285 content=33)  // Nightmare challenge
 	{35, 41, 87, 2837, 77},  // Zodiac Library
 	{36, 42, 88, 2838, 195}, // Apostate Castle
 	{37, 43, 92, 2867, 56},  // Final Trial
@@ -78,7 +81,15 @@ func ConquestPartyPackets(key uint32, actor uint16, p []byte, entries, rewards b
 	if err != nil {
 		return nil, err
 	}
-	out[0].Body = append(out[0].Body[:131+len(req.Title)+4], entries, rewards)
+	if req.Content == 40 {
+		b := out[0].Body[:131+len(req.Title)]
+		b = binary.LittleEndian.AppendUint32(b, 1)
+		b = append(b, 0)
+		b = binary.LittleEndian.AppendUint32(b, 1)
+		out[0].Body = b
+	} else {
+		out[0].Body = append(out[0].Body[:131+len(req.Title)+4], entries, rewards)
+	}
 	return out, nil
 }
 

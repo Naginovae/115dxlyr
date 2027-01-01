@@ -22,7 +22,11 @@ func localRaidSeed(t *testing.T) channel.Config {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c, err = c.WithScriptFixture("../../../launcher/fixtures/script-v5-17gid-cn.bin")
+	fixture := os.Getenv("DNF_TEST_DIRECTORY_FIXTURE")
+	if fixture == "" {
+		fixture = "../../../launcher/fixtures/script-v5-17gid-cn.bin"
+	}
+	c, err = c.WithScriptFixture(fixture)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -119,8 +119,14 @@ func QuestFinished(q uint16, xp uint32, items ...characters.Item) []byte {
 // reward and a five-byte extension before alignment. Each row is the
 // inventory slot, template and first 13 state bytes of the actual item.
 func QuestFinishedCN(q uint16, xp uint32, items ...characters.Item) []byte {
+	return QuestFinishedCNType(q, xp, 3, items...)
+}
+
+// Source-backed early scenario completion types. C34 type4 is observed for
+// 4873; native default story reward type3 is used for other early steps.
+func QuestFinishedCNType(q uint16, xp uint32, kind byte, items ...characters.Item) []byte {
 	p := make([]byte, (10+19*len(items)+5+7)/8*8)
-	p[0], p[3], p[9] = 1, 3, byte(len(items))
+	p[0], p[3], p[9] = 1, kind, byte(len(items))
 	binary.LittleEndian.PutUint16(p[1:], q)
 	binary.LittleEndian.PutUint32(p[4:], xp)
 	for i, item := range items {

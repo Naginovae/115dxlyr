@@ -180,6 +180,15 @@ func (a *armoryCatalog) changeEquipment(store *characters.Store, role characters
 		target, err = gamewire.ParseHolySet(body)
 	case 2260:
 		req, err = gamewire.ParseArmoryTransform(body)
+		if err != nil {
+			if set, ok := parseHolySetOnly567(body); ok {
+				target = set
+				err = nil
+				req.Window = set
+				req.Count = 1
+				req.MaterialGroup = -1
+			}
+		}
 	default:
 		err = fmt.Errorf("unknown armory command")
 	}
@@ -202,8 +211,36 @@ func (a *armoryCatalog) changeEquipment(store *characters.Store, role characters
 		var change characters.ArmoryChange
 		if op == 2474 {
 			set, err := a.canUnseal(worn, current, target)
+			if err != nil {
+				return change, err
+			}
 			change.HolySet = set
-			return change, err
+			if current == 0 {
+				return a.planFirstHolyPhysical567(worn, set)
+			}
+			return change, nil
+		}
+		if target != 0 && op == 2260 && len(req.Choices) == 0 {
+			if current == 0 {
+				return change, fmt.Errorf("圣遗物未首次启封")
+			}
+			targets := map[uint16]uint32{}
+			for id, set := range a.baseSet {
+				if set == target {
+					def, ok := a.equipment.Item(id)
+					if !ok {
+						return change, fmt.Errorf("invalid holy set target")
+					}
+					targets[characters.BodySlots[def.Kind]] = id
+				}
+			}
+			for _, slot := range []uint16{14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25} {
+				it := worn[slot]
+				if slot > 18 && !a.ordinary[it.Template] && a.baseSet[it.Template] == 0 {
+					continue
+				}
+				req.Choices = append(req.Choices, gamewire.ArmoryChoice{BodySlot: slot, Space: 3, Slot: slot, Target: targets[slot]})
+			}
 		}
 		return a.planTransform(req, worn, bag, stock, current)
 	})
@@ -244,6 +281,15 @@ func (a *armoryCatalog) planTransform(req gamewire.ArmoryRequest, worn, bag map[
 			return change, err
 		}
 		change.HolySet = holy
+		var armorChoices int
+		for _, c := range req.Choices {
+			if c.BodySlot >= 14 && c.BodySlot <= 18 {
+				armorChoices++
+			}
+		}
+		if armorChoices > 0 && armorChoices != 5 {
+			return change, fmt.Errorf("partial holy armor selection")
+		}
 	}
 	var armor [5]uint32
 	for i := range armor {
@@ -261,6 +307,9 @@ func (a *armoryCatalog) planTransform(req gamewire.ArmoryRequest, worn, bag map[
 			it = bag[c.Slot]
 		default:
 			return change, fmt.Errorf("invalid equipment location")
+		}
+		if holy != 0 && c.BodySlot > 18 && !a.ordinary[it.Template] && a.baseSet[it.Template] == 0 {
+			return change, fmt.Errorf("protected enhanced or sole equipment")
 		}
 		old, ok := a.fitted(it.Template, c.BodySlot)
 		next, valid := a.fitted(c.Target, c.BodySlot)
@@ -323,4 +372,77 @@ func (a *armoryCatalog) planTransform(req gamewire.ArmoryRequest, worn, bag map[
 		}
 	}
 	return change, nil
+}
+
+// First C2474 must also convert the qualifying equipment itself. Existing
+// V7 relic journal floors are maintained by the same native transaction.
+// Black-fang and sole pieces are never downgraded or credited as ordinary.
+func (a *armoryCatalog) planFirstHolyPhysical567(worn map[uint16]characters.Item, set uint32) (characters.ArmoryChange, error) {
+	change := characters.ArmoryChange{HolySet: set, FirstHolyPhysical: true}
+	targets := map[uint16]uint32{}
+	for id, s := range a.baseSet {
+		if s != set {
+			continue
+		}
+		eq, ok := a.equipment.Item(id)
+		slot := characters.BodySlots[eq.Kind]
+		if !ok || slot < 14 || targets[slot] != 0 {
+			return characters.ArmoryChange{}, fmt.Errorf("invalid first holy mapping")
+		}
+		targets[slot] = id
+	}
+	if len(targets) != 11 {
+		return characters.ArmoryChange{}, fmt.Errorf("incomplete first holy mapping")
+	}
+	for _, slot := range []uint16{14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 25} {
+		it := worn[slot]
+		if slot > 18 && !a.ordinary[it.Template] {
+			continue
+		}
+		target := targets[slot]
+		old, ok := a.fitted(it.Template, slot)
+		next, valid := a.fitted(target, slot)
+		if !ok || !valid || it.ID <= 0 || target == it.Template || armoryValue(old, "[rarity]") != armoryValue(next, "[rarity]") {
+			return characters.ArmoryChange{}, fmt.Errorf("invalid first holy source/rarity")
+		}
+		raw := it.State
+		if len(raw) > 0 && (len(raw) != 212 || binary.LittleEndian.Uint32(raw[2:]) != it.Template || raw[13] != 0 || raw[96] != 0 || raw[109] != 0 || raw[10]&0xe0 != 0) {
+			return characters.ArmoryChange{}, fmt.Errorf("protected armory source")
+		}
+		for _, tok := range old.Source.Cells {
+			if strings.Contains(tok.Text, "equipment transform") {
+				return characters.ArmoryChange{}, fmt.Errorf("transform forbidden by source script")
+			}
+		}
+		state := gamewire.InventoryStateRecord(it)
+		if len(raw) == 212 {
+			copy(state[:], raw)
+			binary.LittleEndian.PutUint16(state[:], it.Slot)
+		}
+		binary.LittleEndian.PutUint32(state[2:], target)
+		state[123] |= 0x80
+		change.Replacements = append(change.Replacements, characters.ArmoryReplacement{Source: it, Target: target, Stock: target, State: state})
+	}
+	if len(change.Replacements) < 5 {
+		return characters.ArmoryChange{}, fmt.Errorf("missing first holy armor")
+	}
+	return change, nil
+}
+
+// Exact older C2260 set-only selection has sentinel choices and a single
+// nonzero designation; do not accept arbitrary empty or paid requests.
+func parseHolySetOnly567(b []byte) (uint32, bool) {
+	if len(b) != 120 || binary.LittleEndian.Uint32(b[1:]) != ^uint32(0) || b[103] != 0 || binary.LittleEndian.Uint32(b[104:]) != 1 || b[108] != 0 {
+		return 0, false
+	}
+	for i := 5; i < 103; i += 7 {
+		if b[i] != 50 || binary.LittleEndian.Uint16(b[i+1:]) != 0 || binary.LittleEndian.Uint32(b[i+3:]) != ^uint32(0) {
+			return 0, false
+		}
+	}
+	set := binary.LittleEndian.Uint32(b[109:])
+	if set < 16201 || set > 16212 {
+		return 0, false
+	}
+	return set, true
 }

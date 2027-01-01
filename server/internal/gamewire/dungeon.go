@@ -51,7 +51,7 @@ func StartMapState(r catalog.Room, seed uint32, operation, payload byte) ([]byte
 		if m.Template == 0 || m.Level == 0 || m.Rank > 3 || m.Row >= 8192 {
 			return nil, fmt.Errorf("invalid source monster")
 		}
-		b = binary.LittleEndian.AppendUint16(b, 0)
+		b = binary.LittleEndian.AppendUint16(b, m.HellOrder)
 		row := m.Row
 		if m.EventRow != 0 {
 			row = m.EventRow
@@ -59,7 +59,11 @@ func StartMapState(r catalog.Room, seed uint32, operation, payload byte) ([]byte
 		b = binary.LittleEndian.AppendUint32(b, row)
 		b = binary.LittleEndian.AppendUint16(b, uint16(4096+m.Row))
 		b = binary.LittleEndian.AppendUint32(b, m.Template)
-		b = append(b, m.Level, m.Rank, 0, 0, 255)
+		if m.HellOrder > 0 {
+			b = append(b, m.Level, 0, 0, 1, 255)
+		} else {
+			b = append(b, m.Level, m.Rank, 0, 0, 255)
+		}
 		b = binary.LittleEndian.AppendUint32(b, m.Team)
 		b = append(b, 0)
 	}

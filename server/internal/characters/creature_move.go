@@ -70,7 +70,7 @@ func (s *Store) MoveCreature(ctx context.Context, role int64, m BagMove, lookup 
 				if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM item_creature WHERE item_id=?)", item.ID).Scan(&exists); err != nil {
 					return err
 				}
-				if !exists {
+				if !exists && !(petEnabled567 && PetEgg567(item.Template) && space == 7 && item.Space == 7) {
 					return fmt.Errorf("missing creature state for instance %d", item.ID)
 				}
 			}

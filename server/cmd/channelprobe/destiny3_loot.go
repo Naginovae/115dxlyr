@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math"
 
 	"dnflocal/internal/gamewire"
@@ -30,6 +31,13 @@ func (r *destiny3Run) bossDrop() *destiny3RelicDrop {
 }
 
 func (r *destiny3Run) retireMonster(body []byte) ([]gamewire.RaidPacket, error) {
+	if r == nil || r.scene == nil || !r.scene.Active || !r.scene.Loaded || len(body) < 64 || len(body) > 4096 {
+		return nil, fmt.Errorf("invalid destiny III active actor record")
+	}
+	entityID := binary.LittleEndian.Uint16(body)
+	if entityID < 4096 || entityID == math.MaxUint16 {
+		return nil, fmt.Errorf("invalid destiny III entity")
+	}
 	packets, err := retireDestinyMonster(body)
 	if err != nil {
 		return packets, err

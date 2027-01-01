@@ -22,6 +22,7 @@ type armoryCatalog struct {
 	limits        map[string]map[int32]uint32
 	initial       []characters.ArmoryCredit
 	holy          map[uint32]bool
+	ordinary      map[uint32]bool
 	baseSet       map[uint32]uint32 // only [holy equipment select] gets a permanent stock floor
 	costs         map[armoryRecipe]armoryCost
 	creation      map[uint32]armoryCreateRecipe
@@ -52,6 +53,10 @@ func loadArmoryCatalog(archive *pvf.Archive, equipment *catalog.PVFEquipmentLook
 	}
 	a := &armoryCatalog{equipment: equipment, npcs: make(map[uint32]bool), limits: make(map[string]map[int32]uint32), holy: make(map[uint32]bool)}
 	a.baseSet = make(map[uint32]uint32)
+	a.ordinary = map[uint32]bool{}
+	for _, id := range rules.Categories["default group"] {
+		a.ordinary[id] = true
+	}
 	a.costs = armoryCosts(rules.Transform)
 	a.creation, err = armoryCreateRecipes(rules.Journal, rules.Categories)
 	if err != nil {

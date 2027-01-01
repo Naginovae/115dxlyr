@@ -12,6 +12,9 @@ import (
 // permanent catalog. Keep unrelated event and dungeon boxes on their
 // existing handlers. The reward lists, counts and weights come from PVF.
 func storeBooster(template uint32) bool {
+	if heldBooster(template) {
+		return true
+	}
 	switch template {
 	case 490706836, 490710156, 490710157, 490711400, 490714044, 490714045, 490714052,
 		490710173, 490710174, 490710175, 490714046, 490714047, 490714048:
@@ -65,6 +68,9 @@ func openStoreBooster(store *characters.Store, role characters.Role, slot uint16
 	box, ok := tickets.StackableDef(template)
 	if !ok || box.Kind != "[booster]" || int32(role.Level) < box.MinimumLevel {
 		return empty, nil, fmt.Errorf("shop booster missing or minimum level not reached")
+	}
+	if heldBooster(template) {
+		return openHeldBooster(store, role, slot, count, box, tickets)
 	}
 	groups, err := catalog.StoreBoosterGroups(box.Source)
 	if err != nil {

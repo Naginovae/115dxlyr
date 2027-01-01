@@ -92,7 +92,13 @@ func TestCharacterPass567DailyPremiumAndMail(t *testing.T) {
 		if st.Exp != 500 || st.Weekly[2] != 4 || p.Level(st.PassState567) != 2 {
 			t.Fatal(st)
 		}
-		if act(PassAction567{Claim: true, Track: -1}).Sent != 2 {
+		if _, e = s.ApplyPass567(ctx, r.ID, p, PassAction567{At: now, Key: "run:1", Gains: map[string]uint32{"DungeonClear_ProperLevel": 5, "ClearEndkeeperOfOrder": 8, "Use_Fatigue": 30}}); e == nil {
+			t.Fatal("conflicting repeated pass progress")
+		}
+		if n := act(PassAction567{Claim: true, Track: 0, Level: 2, Through: true}).Sent; n != 1 {
+			t.Fatal("staged free rewards", n)
+		}
+		if act(PassAction567{Claim: true, Track: -1}).Sent != 1 {
 			t.Fatal("second level")
 		}
 		check(s.Close())

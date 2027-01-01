@@ -323,6 +323,14 @@ func chatTextCN(p []byte, actor uint16) string {
 }
 
 func (s *activitySession) handle(op uint16, p []byte, seq uint16, now time.Time) (bool, error) {
+	if s.v567 && s.role > 0 && op == 2486 {
+		if event, closed := gamewire.RetiredOrdinaryPassClaim567(p, now); closed {
+			if s.log != nil {
+				s.log(map[string]any{"kind": "ordinary_pass_retired", "event": event, "role": s.role})
+			}
+			return true, s.send(1, 2486, make([]byte, 8))
+		}
+	}
 	if s.role == 0 || s.attendance.plan == nil {
 		return false, nil
 	}

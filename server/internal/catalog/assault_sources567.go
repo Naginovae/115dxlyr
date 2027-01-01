@@ -1,0 +1,28 @@
+package catalog
+
+var assaultSources567 = map[string]struct{ Path, SHA string }{
+	"assaultmodedungeoninfo.etc": {"etc/dungeonetc/assaultmodedungeoninfo.etc", "efcaa90ea16f7097df3d12fa90d78dcd45624d8c3ec8eb8423f51d6234a573d4"},
+	"assaultparameter.etc":       {"etc/assaultparameter.etc", "348fd4630e6d0768bedb9e8736508f5f747871fab43297551baa4d9e1238b554"},
+	"blackmarket.twn":            {"town/blackmarket.twn", "ec0a6bdfb80c5bf34fb4486c7ea37353c9c52ff0e73fada92847b1dfc5eae2d8"},
+	"display-10305786":           {"stackable/10305001/10305786.stk", "a078ea406ddf51299a482d305e53372b271c1fbbd9193de983402c07f3dfd1d6"},
+	"dungeon-7300":               {"dungeon/harlem_assault/bordertown/bordertown_assault.dgn", "aeefe8fb1d43c2bf00b9ebed09525e3edbce330138e2953ac6d7b42ccd0edca9"},
+	"dungeon-7304":               {"dungeon/harlem_assault/totaleclipse/totaleclipse_assult.dgn", "706f2763a7491f773ae6d08361475f1ccfee95356102b7d678d1bb53e13c168b"},
+	"dungeon-7308":               {"dungeon/harlem_assault/darkcity/darkcity_assult.dgn", "9f13276d8993a9f71ba83f0ae856aac36cefa73e57a51af1bddf6a8d49150dee"},
+	"dungeon-7312":               {"dungeon/harlem_assault/district9/district9_assualt.dgn", "c2aaae24c2de8b67a89e5fe40dfad5c21a41a5280f2c6a045c6bd9d57ab64ff8"},
+	"dungeon-7316":               {"dungeon/harlem_assault/casinoroyale/casinoroyale_assult.dgn", "2a50997bd43f5c6e8bedd5f159a3be32274cb5ae6e10c061b23cf5e00d7c8e85"},
+	"dungeon-7320":               {"dungeon/harlem_assault/fightclub/fightclub_mo.dgn", "9339878f2bd0d6544df11917cd60caa1d22cd625573782eff3205b6751e6eaab"},
+	"dungeon-7321":               {"dungeon/harlem_assault/fightclub/fightclub_tu.dgn", "77f611688094ff748d7b5d26ef8ba57e9a94597659748329f3892205d814522e"},
+	"dungeon-7323":               {"dungeon/harlem_assault/fightclub/fightclub_we.dgn", "a056e8003882c2ec90cea62a91b9d8ea0b7b913340ca267782663fad9c837ed2"},
+	"dungeon-7324":               {"dungeon/harlem_assault/fightclub/fightclub_th.dgn", "08d44bdc1c117aa22dc3faf0108a8533bec40f1494633c947a5ea482b27dbb26"},
+	"dungeon-7325":               {"dungeon/harlem_assault/fightclub/fightclub_fr.dgn", "bd5ea2e75e68e5e5502572430ad2d7f9c24beda1464b98ab3492a1106c1823bc"},
+	"dungeon-7326":               {"dungeon/harlem_assault/fightclub/fightclub_weekend.dgn", "f9befb605fe3814c9d5e9e5bd275afbeed25dc7f15bcf64cb9d4576796d4943f"},
+	"dungeon-7327":               {"dungeon/harlem_assault/fightclub/fightclub_assault.dgn", "1dc8ba8ebd86e261dd3540fb0401e701745d0cb2b01e9014f7fb9d36319939ee"},
+	"dungeon-7328":               {"dungeon/harlem_assault/bordertown/bordertown_m4.dgn", "f43a14d4b0d7aabec5f3680ac7cc6947af48a2e798ca17a800ba4f6b389471a2"},
+	"dungeon-7330":               {"dungeon/harlem_assault/totaleclipse/totaleclipse_m4.dgn", "ea5154ccea38d997e2966daba557c913d5f6d14b5fb6d7e754c2cace198ca879"},
+	"dungeon-7332":               {"dungeon/harlem_assault/darkcity/darkcity_m4.dgn", "1c444dd1a7c2c2dd242d8b56999831fe26cdbef7cf8d3cf9e6b70df9f85b0a04"},
+	"dungeon-7334":               {"dungeon/harlem_assault/district9/district9_m4.dgn", "7e0a77ddd50e2e2b53fab792c7d1a3c63bf696e731de4ceee00307c4e377377e"},
+	"dungeon-7336":               {"dungeon/harlem_assault/casinoroyale/casinoroyale_m4.dgn", "bfdc8edbbc70c4a8283950fc0fb78228ab04221c9ef351c2b80c666b1ac101b6"},
+	"harlem.wdm":                 {"worldmap/harlem.wdm", "034707dd419efd7788acd3c29b7284489c8d8a16d9e6e6c7a0694c9062640e89"},
+	"quest-6119":                 {"n_quest/new_quest/harlem/open_assult_01.qst", "54709e96fe302228c42f7560237cd7156152425a675aa1c1243e50701c766a59"},
+	"ticket-10161610":            {"stackable/10161001/10161610.stk", "558081b116c2cc9be495cfdb04caf2f6ac344a8cd5de15caca4c04ec33aee74c"},
+}

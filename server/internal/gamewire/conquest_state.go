@@ -81,6 +81,9 @@ func (s ConquestState) Packets() ([]RaidPacket, error) {
 	put32(b[4:], s.Outcome)
 	state := RaidPacket{0, r.notice, b}
 	switch s.Content {
+	case 33:
+		put64(b[8:], uint64(s.TimeMS/1000))
+		put32(b[16:], s.CoinsUsed)
 	case 24:
 		if len(s.Named) > 4 || s.CoinsUsed > math.MaxUint8 {
 			return nil, fmt.Errorf("invalid Moon Lake slots or coins")
@@ -221,7 +224,7 @@ func (s ConquestState) putCleared(b []byte, emptyY byte) error {
 
 func (s ConquestState) NightmareScore() RaidPacket {
 	b := make([]byte, 24)
-	binary.LittleEndian.PutUint32(b, s.Dungeon)
+	binary.LittleEndian.PutUint32(b, s.Rotation) // N2698/N2700 carry rotation slot, not dungeon template
 	for i, n := range [...]int32{s.KillScore, s.TimePenalty, s.HitPenalty, s.PotionPenalty, s.DiePenalty} {
 		binary.LittleEndian.PutUint32(b[4+4*i:], uint32(n))
 	}

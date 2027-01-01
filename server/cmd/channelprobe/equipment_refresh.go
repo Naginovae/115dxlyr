@@ -1,6 +1,7 @@
 package main
 
 import (
+	"dnflocal/internal/catalog"
 	"dnflocal/internal/characters"
 	"dnflocal/internal/gamewire"
 	"encoding/binary"
@@ -40,30 +41,50 @@ func withEntryEquipmentCN(plan []entryPacket, role int64, items []characters.Ite
 
 func wornFame(items []characters.Item) (uint32, []uint32) {
 	var total uint64
+	var charmMax uint32
 	var missing []uint32
 	if fameByTemplate == nil {
 		return 0, nil
 	}
 	for _, item := range items {
+		if item.Space == 0 && item.Slot >= 3 && item.Slot <= 8 && oathSet567.gear != nil {
+			if def, ok := oathSet567.gear.Item(item.Template); ok && catalog.QuickCharmFameEligible567(def) {
+				if value, err := fameByTemplate(item.Template); err == nil {
+					charmMax = max(charmMax, value)
+				}
+			}
+			continue
+		}
+		if item.Space == 47 && item.Slot == 200 {
+			total += uint64(oddWornFame567(item))
+			continue
+		}
 		// The creature skin changes the appearance only. Its stats and
 		// fame must never be added on top of the active creature.
-		if item.Space != 3 || item.Template == 0 || item.Slot == 33 {
+		if item.Space != 3 || item.Template == 0 || item.Slot == 11 || item.Slot == 33 {
 			continue
 		}
 		value, err := fameByTemplate(item.Template)
 		if err != nil {
 			missing = append(missing, item.Template)
 		} else {
-			total += uint64(value)
+			total += uint64(value) + uint64(baseFallbackWornFame567(item))
 		}
-		if fameByCard != nil && len(item.State) == 212 {
+		total += uint64(soleWornFame567(item))
+		if len(item.State) == 212 && binary.LittleEndian.Uint32(item.State[2:]) == item.Template {
+			total += uint64(oathSet567.ordinary.AwakeningFame(item.Template, item.State[197]))
+		}
+		if len(item.State) == 212 {
 			meta, err := gamewire.ReadItemStateMetadata(item.State)
-			if err == nil && meta.Template == item.Template && meta.Card != 0 {
-				total += uint64(fameByCard(meta.Card, meta.CardLevel))
+			if err == nil && meta.Template == item.Template {
+				total += uint64(upgradeWornFame567(item, meta.Reinforcement, meta.AmplifyType, meta.Forge))
+				if fameByCard != nil && meta.Card != 0 {
+					total += uint64(fameByCard(meta.Card, meta.CardLevel))
+				}
 			}
 		}
 	}
-	return uint32(min(total, math.MaxUint32)), missing
+	return uint32(min(total+uint64(charmMax), math.MaxUint32)), missing
 }
 
 // avatarVisualRefreshPackets updates both native owners after a committed
@@ -86,9 +107,13 @@ func avatarVisualRefreshPackets(role characters.Role, items []characters.Item, e
 		// the legacy appearance splice stays quarantined. The proven 56.5
 		// body snapshot is followed by the same space-3 NOTI14 delivery used
 		// by committed equipment moves.
+		worn := spaceRowsFor(items, 3)
+		if oddActorDetailEnabled567 {
+			worn = wornRowsAfterActorDetail567(items)
+		}
 		return []entryPacket{
 			{"avatar_body_refreshed", 0, 2, detail},
-			{"avatar_worn_registered", 0, 14, gamewire.SpaceItemUpdate(3, spaceRowsFor(items, 3))},
+			{"avatar_worn_registered", 0, 14, gamewire.SpaceItemUpdate(3, worn)},
 		}, nil
 	}
 	basic, err := gamewire.UserInfoBasic(uint16(role.ID), role.Name, role.Profession, role.PackedGrowth(), role.Level, role.Mode)
@@ -138,9 +163,17 @@ func equipmentDetailBody(entry []byte, role int64, items []characters.Item, tree
 		// publishes current XP at nested 254:262, and rebuilds the full worn
 		// section at nested 354. Legacy actors continue through the original
 		// 55.9 builder below.
-		body, err := gamewire.RefreshActorDetail565(entry, uint16(role), xp, spaceRowsFor(items, 3), trees)
+		rows := spaceRowsFor(items, 3)
+		body, err := gamewire.RefreshActorDetail565(entry, uint16(role), xp, rows, trees)
+		if err == nil && oddActorDetailEnabled567 {
+			var odd []characters.Item
+			odd, err = oddDetailItems567(items)
+			if err == nil {
+				body, err = gamewire.ActorDetailOdds565(body, rows, odd)
+			}
+		}
 		if err == nil && fameByTemplate != nil {
-			value, _ := wornFameXP567(items, xp)
+			value, _ := wornFameForRoleXP567(role, items, xp)
 			err = gamewire.SetActorDetailFame565(body, value)
 		}
 		return body, err
@@ -169,7 +202,7 @@ func equipmentDetailBody(entry []byte, role int64, items []characters.Item, tree
 // Both forging and swapping equipment refresh the model before the full body
 // and inventory. Prepare all three frames together before sending any.
 func equipmentRefreshFramesCN(role characters.Role, items []characters.Item, actorDetail []byte, trees [2][]gamewire.Skill, xp uint64) ([]entryPacket, error) {
-	basic, err := gamewire.UserInfoBasic565WithEquipment(uint16(role.ID), role.Name, role.Profession, role.PackedGrowth(), role.Level, items)
+	basic, err := gamewire.UserInfoBasic565WithEquipment(uint16(role.ID), role.Name, role.Profession, role.PackedGrowth(), role.Level, validatedMigratedLooks(items))
 	if err != nil {
 		return nil, err
 	}

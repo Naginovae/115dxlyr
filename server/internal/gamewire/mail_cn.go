@@ -101,7 +101,11 @@ func CNMailList(mails []characters.CNMail) ([]byte, error) {
 		a := m.Attachment
 		var row ItemRecord
 		if a.Equipment {
-			row = StoredItemRecord(a.EquipmentItem(9))
+			slot := uint16(9)
+			if a.IsAvatarAttachment() {
+				slot = 0
+			}
+			row = StoredItemRecord(a.EquipmentItem(slot))
 		} else if a.Template != 0 {
 			first, _, _ := characters.StackableSlotRange(a.Kind)
 			row = StoredItemRecord(characters.Item{Slot: first, Template: a.Template, Quantity: a.Count})
@@ -113,6 +117,11 @@ func CNMailList(mails []characters.CNMail) ([]byte, error) {
 		b = append(b, row[11:13]...)
 		b = append(b, make([]byte, 9)...)
 		b = append(b, row[:]...)
+		// Native N97 uses two length-prefixed avatar blocks and a suffix
+		// before lifetime. New GM avatars have no socket/dye auxiliary data.
+		if a.IsAvatarAttachment() {
+			b = append(b, make([]byte, 12)...)
+		}
 		b = binary.LittleEndian.AppendUint32(b, m.Lifetime)
 		b = append(b, make([]byte, 9)...)
 	}

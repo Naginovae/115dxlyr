@@ -18,7 +18,7 @@ func isSingleSelection(p []byte, def catalog.Item, known bool) bool {
 	if !known || !def.Stackable || def.Kind != "[booster selection]" || len(p) < 16 {
 		return false
 	}
-	if len(p) == 16 {
+	if len(p) == 16 || heldFixedAvatarSelection(def.ID) && len(p) == 24 {
 		return true
 	}
 	plan, err := parseSingleSelection(def.Source)
@@ -34,10 +34,11 @@ func isSingleSelection(p []byte, def catalog.Item, known bool) bool {
 }
 
 type singleSelection struct {
-	mode       int32
-	groups     []catalog.BoxChoice
-	rewardKind string // extra type restriction for indirect class selectors
-	boundSoul  bool
+	mode            int32
+	groups          []catalog.BoxChoice
+	rewardKind      string // extra type restriction for indirect class selectors
+	boundSoul       bool
+	roleBoundWeapon bool
 }
 
 func selectionExcludesRaid(s catalog.Script) bool {
@@ -224,6 +225,7 @@ func parseSelectionScript(s catalog.Script, note uint32, class *classSelector) (
 			return out, err
 		}
 		out.rewardKind = class.kind
+		out.roleBoundWeapon = class.directWeapon
 		out.boundSoul = seen["[ban tradable soul by disjoint]"]
 	}
 	return out, nil
@@ -310,6 +312,9 @@ func (src selectionSource) load(ctx context.Context, template uint32, level byte
 	if err := src.check(ctx, box); err != nil {
 		return singleSelection{}, err
 	}
+	if heldSelectionKind(template) {
+		return parseHeldSelection(box)
+	}
 	if class := classSelectorFor(box.Source, src.tickets); class != nil {
 		return parseSelectionScript(box.Source, 0, class)
 	}
@@ -367,10 +372,18 @@ func (src selectionSource) reward(ctx context.Context, template uint32, plan sin
 		}
 		out.Avatar = true
 	case "[equipment]":
+		if err := heldEquipmentReward(template, g, ordinal, def); err != nil {
+			return empty, err
+		}
 		if out.Count != 1 {
 			return empty, fmt.Errorf("selection needs multiple equipment instances")
 		}
 		switch def.Kind {
+		case "[primer]", "[oath]":
+			if template != 490043204 && template != 490043206 {
+				return empty, fmt.Errorf("unsupported selection equipment owner")
+			}
+			out.Durability = def.Durability
 		case "[title name]", "[weapon]", "[coat]", "[shoulder]", "[pants]", "[shoes]", "[waist]",
 			"[amulet]", "[wrist]", "[ring]", "[support]", "[magic stone]", "[earring]", "[charm]":
 			out.Durability = def.Durability
@@ -426,6 +439,12 @@ func openSingleSelection(store *characters.Store, role characters.Role, template
 	if err != nil {
 		return empty, nil, err
 	}
+	if heldFixedAvatarSelection(template) {
+		p, err = normalizeHeldFixedAvatar(p)
+		if err != nil {
+			return empty, nil, err
+		}
+	}
 	group, ordinals, err := plan.choices(p)
 	if err != nil {
 		return empty, nil, err
@@ -436,7 +455,25 @@ func openSingleSelection(store *characters.Store, role characters.Role, template
 		if err != nil {
 			return empty, nil, err
 		}
+		if err := src.heldSelectionRole(role, template, reward.Template); err != nil {
+			return empty, nil, err
+		}
+		if plan.roleBoundWeapon {
+			if err := src.checkSoulWeaponProfession(role, reward.Template); err != nil {
+				return empty, nil, err
+			}
+		}
 		rewards = append(rewards, reward)
+	}
+	if template == 490043200 || template == 490720121 {
+		if len(rewards) != 1 {
+			return empty, nil, fmt.Errorf("invalid held reward count")
+		}
+		def, ok := src.equipment.Item(rewards[0].Template)
+		if !ok {
+			return empty, nil, fmt.Errorf("missing held reward")
+		}
+		return store.UseSelection567(ctx, role.ID, slot, template, def)
 	}
 	return store.UseBooster(ctx, characters.BoosterUse{
 		Role: role.ID, Slot: slot, Template: template, Count: 1,

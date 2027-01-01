@@ -184,14 +184,26 @@ func listWithChannelUnlocks(roles []Role, unlocks map[int64]ChannelUnlocks, cn56
 		// 145a92e5d reads profession; e75 reads packed growth/awakening;
 		// eb0 reads level. No leading reserved byte precedes profession.
 		b = append(b, r.Profession, r.PackedGrowth(), r.Level, 0, 0)
-		appearance, err := rosterEquipmentRows(r.Worn)
+		worn := r.Worn
+		if cn567 {
+			worn = rosterVisualItems567(r.Profession, worn)
+		}
+		appearance, err := rosterEquipmentRowsForVersion(worn, cn567)
 		if err != nil {
 			return nil, err
 		}
 		b = append(b, byte(len(appearance)/35))
 		b = append(b, appearance...)
 		zero(4)
-		zero(4)
+		if cn567 {
+			// 56.7.15 mode2: tailPrefix[4] is the weapon's extra upgrade
+			// level (native charinfo+0x420 -> actor+0x11ec, separate
+			// upgrade effect from Etc/Upgrade_Separate.etc).
+			b = append(b, rosterForgeVisual567(worn))
+			zero(3)
+		} else {
+			zero(4)
+		}
 		b = append(b, 0) // scalar, four flags, cosmetic count
 		suffix := len(b)
 		zero(8) // auxiliary record 145a8ee20
@@ -234,6 +246,18 @@ func listWithChannelUnlocks(roles []Role, unlocks map[int64]ChannelUnlocks, cn56
 			}
 		}
 		if cn567 {
+			// Native mode2 reads this u16 as a per-character aura-enable
+			// boolean (charinfo+0x65a -> actor+0x29e1). Ordinary aura
+			// animations use the native PVF fallback; no extra item is sent.
+			if rosterHasAura567(worn) {
+				binary.LittleEndian.PutUint16(b[suffix+63:suffix+65], 1)
+			}
+			if r.DisplayEffectKnown567 {
+				if r.DisplayEffect567 > 3 {
+					return nil, fmt.Errorf("invalid role display effect")
+				}
+				b[suffix+24] = b[suffix+24]&^0x62 | [...]byte{0, 2, 0x20, 0x40}[r.DisplayEffect567]
+			}
 			if r.Mode == CharacterModeOdyssey {
 				b[suffix+67] = CharacterModeOdyssey
 			}
@@ -245,7 +269,50 @@ func listWithChannelUnlocks(roles []Role, unlocks map[int64]ChannelUnlocks, cn56
 	return b, nil
 }
 
+// rosterVisualItems567 follows the old C# Cn115Inventory.Appearance
+// predicate: only the character model slots. The roster is not the worn
+// equipment detail snapshot. Sending its many nonvisual equipment rows
+// is unnecessary and differs from the original visual-only projection.
+// Clone sources/physical worn state remain unchanged; both aura slots
+// 9 and 11 are retained, including their real native templates.
+func rosterVisualItems567(profession byte, items []Item) []Item {
+	out := make([]Item, 0, len(items))
+	for _, item := range items {
+		if item.Space == 3 && (item.Slot <= 13 || item.Slot >= 27 && item.Slot <= 31 || profession == 12 && item.Slot == 24) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// The two native aura slots are ordinary equipment/appearance slots. Avoid
+// enabling the render gate for characters without an equipped aura.
+func rosterHasAura567(items []Item) bool {
+	for _, item := range items {
+		if item.Space == 3 && (item.Slot == 9 || item.Slot == 11) && item.Template != 0 && item.Template != ^uint32(0) {
+			return true
+		}
+	}
+	return false
+}
+
+// The skin projection changes only the displayed template. Derive the native
+// separate-upgrade effect from the physical slot-12 instance, never from the
+// projected skin or avatar. The verified 56.7.15 table has eight levels.
+// The raw legacy address can lag behind a move; Item.Space/Slot is authority.
+func rosterForgeVisual567(items []Item) byte {
+	for _, item := range items {
+		if item.Space == 3 && item.Slot == 12 && len(item.State) == 212 && binary.LittleEndian.Uint32(item.State[2:6]) != 0 && binary.LittleEndian.Uint32(item.State[2:6]) != ^uint32(0) && item.State[87] <= 8 {
+			return item.State[87]
+		}
+	}
+	return 0
+}
 func rosterEquipmentRows(items []Item) ([]byte, error) {
+	return rosterEquipmentRowsForVersion(items, false)
+}
+
+func rosterEquipmentRowsForVersion(items []Item, cn567 bool) ([]byte, error) {
 	var rows []byte
 	seen := map[uint16]bool{}
 	for _, item := range items {
@@ -261,7 +328,17 @@ func rosterEquipmentRows(items []Item) ([]byte, error) {
 		row := make([]byte, 35)
 		row[0] = byte(item.Slot)
 		binary.LittleEndian.PutUint32(row[1:5], item.Template)
-		binary.LittleEndian.PutUint32(row[22:26], item.AvatarLook.Template)
+		// C# RosterAppearance uses the same 35-byte appearance row as
+		// town; its non-avatar tail[0] is reinforcement << 1. The selected
+		// skin may change the displayed template but the real state is
+		// retained in the appearance-only Item copy.
+		if item.Slot == 12 && len(item.State) == 212 && binary.LittleEndian.Uint32(item.State[2:6]) != 0 &&
+			(!cn567 && binary.LittleEndian.Uint16(item.State[:2]) == item.Slot || cn567 && binary.LittleEndian.Uint32(item.State[2:6]) != ^uint32(0)) {
+			row[9] = (item.State[10] & 0x1f) << 1
+		}
+		if item.Slot < 12 && item.Slot != 9 && item.AvatarLook != nil {
+			binary.LittleEndian.PutUint32(row[22:26], item.AvatarLook.Template)
+		}
 		rows = append(rows, row...)
 	}
 	if len(seen) > 255 {

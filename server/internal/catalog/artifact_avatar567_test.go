@@ -64,7 +64,11 @@ func TestArtifactAvatar567Catalog(t *testing.T) {
 	if dir == "" {
 		t.Skip("set DNF_TEST_CATALOG_DIR to the permanent CN catalogs")
 	}
-	a, err := pvf.OpenInspectionCache(filepath.Join(dir, "scripts.db"))
+	cache := os.Getenv("DNF_TEST_SCRIPT_CACHE")
+	if cache == "" {
+		cache = filepath.Join(dir, "scripts.db")
+	}
+	a, err := pvf.OpenInspectionCache(cache)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -74,7 +74,7 @@ func selectOrderDungeon(store *characters.Store, role int64, ds catalog.Dungeons
 	if err != nil {
 		return catalog.Dungeon{}, err
 	}
-	fame, _ := wornFame567(items, level)
+	fame, _ := wornFameForRole567(role, items, level)
 	return chooseOrderMaze(ds, request, town, level, fame, rand.Uint32N(1000000))
 }
 

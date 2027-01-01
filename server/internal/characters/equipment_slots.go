@@ -66,6 +66,8 @@ func equipmentSlotFlags(ctx context.Context, db interface {
 
 func equipmentSlotBit(slot uint16) byte {
 	switch slot {
+	case 11:
+		return SlotAuraAppearance
 	case 22:
 		return SlotSupport
 	case 23:

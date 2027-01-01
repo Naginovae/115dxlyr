@@ -42,6 +42,7 @@ func equipmentMoveRecords(result characters.EquipmentSwapResult, latest []charac
 // transactional view. No packet is sent until the exchange has committed.
 type equipmentMoveView struct {
 	items               []characters.Item
+	appearanceOnly      bool
 	source, destination gamewire.ItemRecord
 	frames              []entryPacket
 }
@@ -93,8 +94,12 @@ func avatarRuleFor(gear *catalog.PVFEquipmentLookup) characters.AvatarRule {
 
 // Use the full instance records for both endpoints, including a renewed
 // period. A refusal must not leave the saved avatar set ahead of the client.
-func moveAvatarWithPreview(store *characters.Store, role characters.Role, move characters.BagMove, entry []byte, trees [2][]gamewire.Skill, gear *catalog.PVFEquipmentLookup) (equipmentMoveView, error) {
+func moveAvatarWithPreview(store *characters.Store, role characters.Role, move characters.BagMove, entry []byte, trees [2][]gamewire.Skill, current567 ...bool) (equipmentMoveView, error) {
 	var view equipmentMoveView
+	useCloneNative := len(current567) == 0 || current567[0]
+	if move.AppearanceFlag != 0 && !useCloneNative {
+		return view, fmt.Errorf("clone appearance request requires matching 56.7 client")
+	}
 	ctx := context.Background()
 	var xp uint64
 	if avatarActorDetailRefresh || gamewire.IsEntry565ActorDetail(entry) {
@@ -104,12 +109,24 @@ func moveAvatarWithPreview(store *characters.Store, role characters.Role, move c
 			return view, err
 		}
 	}
+	if useCloneNative && gamewire.IsEntry565ActorDetail(entry) {
+		handled, err := store.ApplyAvatarAppearance(ctx, role.ID, move, cloneAvatarClassifier, func(items []characters.Item) error {
+			frames, err := equipmentRefreshFramesCN(role, items, entry, trees, xp)
+			if err != nil {
+				return err
+			}
+			view = equipmentMoveView{items: items, appearanceOnly: true, frames: append(migratedAvatarPackets(items), frames...)}
+			return nil
+		})
+		if handled || err != nil {
+			return view, err
+		}
+	}
 	prepare := view.prepare(move.FromSlot, move.ToSlot, role, entry, trees, xp)
-	rule := avatarRuleFor(gear)
 	validate := func(result characters.EquipmentSwapResult, items []characters.Item) error {
 		check := func(it characters.Item) error {
 			part, ok := avatarPartIndex(it.Template)
-			if !ok || it.Space == 3 && it.Slot != uint16(part) {
+			if !ok || it.Space == 3 && it.Slot != uint16(part) && !(part == 9 && it.Slot == 11) {
 				return fmt.Errorf("invalid avatar %d at %d/%d", it.Template, it.Space, it.Slot)
 			}
 			return nil
@@ -137,21 +154,21 @@ func moveAvatarWithPreview(store *characters.Store, role characters.Role, move c
 		slot := func(space byte, r gamewire.ItemRecord, occupied bool) entryPacket {
 			return entryPacket{"avatar_slot_updated", 0, 14, gamewire.SpaceItemUpdate(space, []gamewire.SpaceRow{{Record: r, TableTypeAtMostEleven: occupied}})}
 		}
-		prefix := []entryPacket{slot(move.ToSpace, view.destination, true), slot(move.FromSpace, view.source, result.DestinationHad)}
+		view.frames = append([]entryPacket{slot(move.ToSpace, view.destination, true), slot(move.FromSpace, view.source, result.DestinationHad)}, view.frames...)
 		if gamewire.IsEntry565ActorDetail(entry) {
-			prior := move.ToID
-			if move.FromSpace == 3 {
-				prior = move.FromID
-			}
-			_, wasClone, _ := rule(prior)
-			if b := gamewire.AvatarSourcePositions(items, wasClone || move.ClearAppearance); b != nil {
-				prefix = append(prefix, entryPacket{"avatar_source_positions", 0, 1437, b})
-			}
+			// Native C# delivers the original bag and source mapping before
+			// model/stats reconstruction, not afterwards.
+			tail := append(migratedAvatarPackets(items), view.frames[2:]...)
+			view.frames = append(view.frames[:2], tail...)
 		}
-		view.frames = append(prefix, view.frames...)
 		return nil
 	}
-	err := store.MoveAvatar(ctx, role.ID, move, rule, validate)
+	var err error
+	if useCloneNative {
+		_, err = store.SwapAvatarSlots(ctx, role.ID, move, cloneAvatarClassifier, validate)
+	} else {
+		_, err = store.SwapEquipmentSlots(ctx, role.ID, move.FromSpace, move.FromSlot, move.ToSpace, move.ToSlot, move.FromID, move.ToID, validate)
+	}
 	if err != nil {
 		return equipmentMoveView{}, err
 	}

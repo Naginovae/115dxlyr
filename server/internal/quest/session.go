@@ -21,16 +21,21 @@ type Packet struct {
 	Body []byte
 }
 type Session struct {
-	ExpertJobs *catalog.ExpertJobs
-	Dirty      bool
-	Dungeons   *catalog.Dungeons
-	Catalog    *catalog.QuestCatalog
-	Gameplay   *catalog.Gameplay
-	Starter    *catalog.Starter
-	Store      *characters.Store
-	Role       characters.Role
-	World      *world.Session
-	InDungeon  bool
+	ExpertJobs           *catalog.ExpertJobs
+	ExpertEnchant567     bool
+	ExpertDisjoint567    bool
+	EarlyStory567        bool
+	EngravedChannel567   bool
+	pendingEarlyRange567 map[uint16]bool
+	Dirty                bool
+	Dungeons             *catalog.Dungeons
+	Catalog              *catalog.QuestCatalog
+	Gameplay             *catalog.Gameplay
+	Starter              *catalog.Starter
+	Store                *characters.Store
+	Role                 characters.Role
+	World                *world.Session
+	InDungeon            bool
 }
 
 func cells(c []pvf.Token, tag string) []pvf.Token {
@@ -57,8 +62,10 @@ func ObjectiveSupported(d catalog.QuestDefinition) bool {
 	}
 	c := d.ObjectiveCells
 	switch d.Kind {
+	case "[hunt monster]":
+		return d.EngravedQuest567() && d.ID == catalog.EngravedRewardQuest
 	case "[look cinematic]":
-		return d.Ascension567Active() && d.ID == 26606 && len(c) == 1 && c[0].Type == 0 && c[0].Value == 400000092
+		return d.Story21029Active() || d.Ascension567Active() && d.ID == 26606 && len(c) == 1 && c[0].Type == 0 && c[0].Value == 400000092
 	case "[seek n meet npc]", "[seeking]":
 		_, _, e := catalog.QuestDelivery(d)
 		return e == nil
@@ -162,6 +169,18 @@ func (s *Session) Available(qs []characters.QuestState) []uint32 {
 		// The same source branch rules govern both the manual frontier and
 		// the no-reward skip. Advancement quests keep their own admission.
 		if s.Role.Mode == characters.CharacterModeOrdinary && d.Grade == "[epic]" && d.JobChangeQuest == 0 {
+			continue
+		}
+		if d.LateStory567() && d.ID == catalog.SilentTruthQuest567 && states[id] != "accepted" {
+			if s.Store == nil {
+				continue
+			}
+			level, err := s.Store.OathReinforceLevel567(context.Background(), s.Role.ID)
+			if err != nil || level < 9 {
+				continue
+			}
+		}
+		if d.EngravedQuest567() && states[id] != "accepted" && s.Role.Fame < catalog.EngravedQuestFame {
 			continue
 		}
 		if states[id] == "accepted" {
@@ -359,6 +378,15 @@ func (s *Session) SettlePosition() error {
 		if d.Kind == "[reach the range]" && objective(d) && p.Town == uint32(c[0].Value) && p.Area == uint32(c[1].Value) {
 			ready = world.Contains([4]int32{c[2].Value, c[3].Value, c[4].Value, c[5].Value}, p.X, p.Y)
 		}
+		if s.earlyRange567(d) {
+			ready = s.earlyRangeReached567(d)
+		}
+		if d.LateStory567() && d.ID == catalog.SilentTruthQuest567 {
+			ready = false
+		} // position alone is not the authored movie
+		if d.EngravedQuest567() {
+			ready = ready && !s.InDungeon && (!s.World.Transient || s.EngravedChannel567) && d.ID == catalog.EngravedGuideQuest
+		}
 		if d.Kind == "[register adventure collection equip item]" && objective(d) {
 			// 图鉴条件在服务端已经具备(存档里有登记记录)就补记进度:重登后
 			// 客户端的任务面板同样要靠 remaining=0 才判定条件满足。
@@ -449,6 +477,19 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 	d, ok := s.Catalog.Quests[uint32(q)]
 	if !ok || s.Catalog.HiddenQuest567(uint32(q)) {
 		return nil, fmt.Errorf("quest absent from current PVF")
+	}
+	if d.LateStory567() {
+		if err := s.checkLateStory567(id, d); err != nil {
+			return nil, err
+		}
+	}
+	if d.EngravedQuest567() {
+		if err := s.checkEngravedQuest567(id, d); err != nil {
+			return nil, err
+		}
+	}
+	if d.Story21029Active() && id == 34 && (s.InDungeon || s.World == nil || s.World.Transient || s.World.Position.Town != 39 || s.World.Position.Area != 1) {
+		return nil, fmt.Errorf("21029 finish requires return to the source town")
 	}
 	if d.Ascension567Active() {
 		if id == 33 {
@@ -553,8 +594,17 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		if !eligible {
 			return nil, fmt.Errorf("quest prerequisites, level or reward not satisfied")
 		}
-		if !objective(d) {
+		if !objective(d) && !s.expertPractice567(d) {
 			return nil, fmt.Errorf("quest objective is visible from PVF but its state owner is not implemented")
+		}
+		if s.expertPractice567(d) {
+			state, e := s.Store.ExpertJob(ctx, s.Role.ID)
+			if e != nil {
+				return nil, e
+			}
+			if expertEnchantPractice567(d) && state.Type != 1 || expertDisjointPractice567(d) && state.Type != 3 {
+				return nil, fmt.Errorf("practice requires corresponding profession")
+			}
 		}
 		reward, rewardErr := s.reward(d)
 		if e = rewardErr; e != nil {
@@ -615,6 +665,21 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		}
 		out = append(out, Packet{"quest_abandoned", 1, 32, binary.LittleEndian.AppendUint16([]byte{1}, q)})
 	case 33:
+		if deferred, err := s.deferEarlyRange567(q, d, p); err != nil || deferred {
+			return nil, err
+		}
+		if s.expertPractice567(d) {
+			qs, err := s.Store.Quests(ctx, s.Role.ID, src)
+			if err != nil {
+				return nil, err
+			}
+			for _, state := range qs {
+				if state.ID == q && state.Status == "accepted" && state.Remaining == 0 {
+					return []Packet{{"expert_practice_confirmed", 1, 33, binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint16([]byte{1}, q), 0)}}, nil
+				}
+			}
+			return nil, fmt.Errorf("successful expert practice not recorded")
+		}
 		if !objective(d) {
 			return nil, fmt.Errorf("quest progress objective unsupported")
 		}
@@ -627,7 +692,7 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 			if !s.meetsNPC(d) {
 				return nil, fmt.Errorf("quest NPC not in current source area")
 			}
-		case "[quest accept]", "[clear map]", "[clear a dungeon]", "[legion content clear]", "[legion content clear with difficulty]", "[legion operation clear]":
+		case "[hunt monster]", "[quest accept]", "[clear map]", "[clear a dungeon]", "[legion content clear]", "[legion content clear with difficulty]", "[legion operation clear]":
 			// 当前客户端在副本结算(CMD46 之后)立刻对 `[clear map]` 任务发 CMD33
 			// (2026-09-16 v68 实测 21004a0c… / 21004b0c…)。通关本身由副本会话
 			// OnClear→ClearMap 在服务端记账;这里只在该记账已把 remaining 置 0 时
@@ -679,7 +744,11 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		// CMD33 success handler1456e6d1b/d24 consumes quest16,remaining32
 		// and invokes1453a22a0 (QUEST_COMPLETE1). NOTI291 alone restores data
 		// but does not release the pending progress action/dialog.
-		out = append(out, Packet{"quest_progress_confirmed", 1, 33, binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint16([]byte{1}, q), 0)})
+		ack := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint16([]byte{1}, q), 0)
+		if s.EarlyStory567 && catalog.EarlyStory567(d) {
+			ack = append(ack, make([]byte, 9)...)
+		}
+		out = append(out, Packet{"quest_progress_confirmed", 1, 33, ack})
 	case 34:
 		if d.Grade == "[adventure guide]" {
 			return s.finishAdventureGuide(ctx, d, p)
@@ -687,7 +756,7 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		if binary.LittleEndian.Uint16(p[4:]) != 65535 {
 			return nil, fmt.Errorf("choice reward not implemented")
 		}
-		if !objective(d) {
+		if !objective(d) && !s.expertPractice567(d) {
 			return nil, fmt.Errorf("unsupported objective")
 		}
 		var materials []catalog.QuestMaterial
@@ -746,6 +815,42 @@ func (s *Session) finishQuest(ctx context.Context, q uint16, d catalog.QuestDefi
 	if e != nil {
 		return nil, e
 	}
+	early := s.EarlyStory567 && catalog.EarlyStory567(d)
+	oldLevel := s.Role.Level
+	var successor uint32
+	if early {
+		states, e := s.Store.Quests(ctx, s.Role.ID, src)
+		if e != nil {
+			return nil, e
+		}
+		saved := make(map[uint32]string)
+		for _, state := range states {
+			saved[uint32(state.ID)] = state.Status
+		}
+		if saved[uint32(q)] != "completed" {
+			saved[uint32(q)] = "completed"
+			prof, e := s.Starter.Profession(s.Role.Profession)
+			if e != nil {
+				return nil, e
+			}
+			id, level, ok := catalog.EarlyStoryHandoff567(s.Catalog, uint32(q), s.Role.Level, prof.Job, s.Role.Growth, saved)
+			if ok && objective(s.Catalog.Quests[id]) {
+				successor = id
+				total, e := s.Store.TotalExperience(ctx, s.Role.ID)
+				if e != nil {
+					return nil, e
+				}
+				need := s.Gameplay.ExperienceForLevel(level)
+				if need > total && need-total > uint64(reward.Experience) {
+					delta := need - total
+					if delta > uint64(^uint32(0)) {
+						return nil, fmt.Errorf("story handoff experience overflow")
+					}
+					reward.Experience = uint32(delta)
+				}
+			}
+		}
+	}
 	receipt, e := s.Store.FinishQuest(ctx, s.Role.ID, q, src, reward, s.Gameplay.Level, materials...)
 	if e != nil {
 		return nil, e
@@ -795,7 +900,17 @@ func (s *Session) finishQuest(ctx context.Context, q uint16, d catalog.QuestDefi
 	if s.slotQuest(d) {
 		finish = gamewire.QuestFinishedCN
 	}
-	out = append(out, Packet{name, 1, 34, finish(q, receipt.Experience, receipt.Items...)})
+	var finished []byte
+	if early {
+		kind := byte(3)
+		if q == 4873 {
+			kind = 4
+		}
+		finished = gamewire.QuestFinishedCNType(q, receipt.Experience, kind, receipt.Items...)
+	} else {
+		finished = finish(q, receipt.Experience, receipt.Items...)
+	}
+	out = append(out, Packet{name, 1, 34, finished})
 	items, e := s.Store.Items(ctx, s.Role.ID)
 	if e != nil {
 		return nil, e
@@ -820,5 +935,47 @@ func (s *Session) finishQuest(ctx context.Context, q uint16, d catalog.QuestDefi
 	}
 	out = append(out, Packet{"quest_inventory_reward", 0, 13, gamewire.ItemList(0, rows, true)}, Packet{"quest_experience_reward", 0, 37, gamewire.ExperiencePoints(s.Gameplay.Level(total), total, points)})
 	refresh, e := s.Refresh()
-	return append(out, refresh...), e
+	if e != nil {
+		return nil, e
+	}
+	// The previous self-repaired server publishes the unique direct successor
+	// before C34 only on true first delivery of a settled story dungeon.
+	// Level changes are visible before that completion as well. Town dialogues
+	// still use the ordinary C33/C34 callback; no artificial NPC packet.
+	if early && receipt.Applied {
+		var ordered []Packet
+		if s.Role.Level != oldLevel {
+			for _, p := range out {
+				if p.ID == 37 && p.Kind == 0 {
+					ordered = append(ordered, p)
+				}
+			}
+		}
+		if successor != 0 && d.Kind == "[clear map]" {
+			for _, p := range refresh {
+				if p.ID == 21 {
+					ordered = append(ordered, p)
+				}
+			}
+		}
+		for _, p := range out {
+			if p.ID == 37 && p.Kind == 0 && s.Role.Level != oldLevel {
+				continue
+			}
+			ordered = append(ordered, p)
+		}
+		for _, p := range refresh {
+			if p.ID == 21 && successor != 0 && d.Kind == "[clear map]" {
+				continue
+			}
+			ordered = append(ordered, p)
+		}
+		if s.World != nil && !s.InDungeon && !s.World.Transient && s.World.Position.Town == 38 && s.World.Position.Area == 3 && q == 3156 && catalog.EarlyStoryGate567(s.World.Catalog.Areas[catalog.AreaKey(38, 3)]) {
+			for _, p := range s.World.Placement() {
+				ordered = append(ordered, Packet{p.Name, p.Kind, p.ID, p.Body})
+			}
+		}
+		return ordered, nil
+	}
+	return append(out, refresh...), nil
 }

@@ -181,8 +181,13 @@ func orderResult(s *tutorial.Session, town *world.Session, ds catalog.Dungeons, 
 	if err != nil {
 		return orderTransition{}, err
 	}
-	// The second C72 may arrive while the next room is already loading.
+	// Explicit return to town is abandonment, not settlement. On the abyss
+	// route the client can offer this even before the result is committed.
+	// Keep retry, gate, crossing and other content's settlement gates intact.
 	if option != 3 && (!s.Completed || len(s.ResultPackets) == 0) {
+		if cmd == 72 && option == 2 && orderDungeonID(s.Dungeon.ID) {
+			return leaveOrder(s, town, 2, nil), nil
+		}
 		return orderTransition{}, fmt.Errorf("order navigation before settlement")
 	}
 	crossing := cmd == 2062

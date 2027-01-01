@@ -63,7 +63,7 @@ func (s *Store) ensureVaultTables(ctx context.Context, q vaultQuerier) error {
 	for _, stmt := range []string{
 		`CREATE TABLE IF NOT EXISTS second_vaults(character_id INTEGER PRIMARY KEY,slots INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS second_vault_stackables(character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(character_id,slot))`,
-		`CREATE TABLE IF NOT EXISTS account_vaults(id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL UNIQUE, slots INTEGER NOT NULL DEFAULT 0, gold INTEGER NOT NULL DEFAULT 0)`,
+		`CREATE TABLE IF NOT EXISTS cn_account_vaults(id INTEGER PRIMARY KEY AUTOINCREMENT, account TEXT NOT NULL UNIQUE, slots INTEGER NOT NULL DEFAULT 0, gold INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS character_vaults(character_id INTEGER PRIMARY KEY,slots INTEGER NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS vault_stackables(character_id INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,quantity INTEGER NOT NULL,PRIMARY KEY(character_id,slot))`,
 	} {
@@ -365,24 +365,32 @@ func (s *Store) MoveVaultSlot(ctx context.Context, role int64, src, dst VaultEnd
 			out.Amount = moved
 		}
 	}
+	// Hydrate the exact post-transaction gear records before emitting NOTI14.
+	// Stacks remain in their existing separate tables; equipment never gets rebuilt.
 	for j, ep := range []VaultEndpoint{src, dst} {
 		owner := [2]int64{from.owner, to.owner}[j]
 		item, present, readErr := spaceItemAt(ctx, tx, owner, ep.Space, ep.Slot)
-		if readErr == nil && present && item.ID != 0 {
+		if readErr != nil {
+			return out, readErr
+		}
+		if present && item.ID != 0 {
 			all, err := inventoryItems(ctx, tx, owner)
 			if err != nil {
 				return out, err
 			}
+			found := false
 			for _, full := range all {
-				if full.ID == item.ID {
+				if full.ID == item.ID && full.Space == ep.Space && full.Slot == ep.Slot {
 					item = full
+					found = true
 					break
 				}
 			}
+			if !found {
+				return out, fmt.Errorf("vault record state mismatch")
+			}
 		}
-		if readErr != nil {
-			return out, readErr
-		}
+
 		out.Rows[j], out.Present[j] = item, present
 		out.Endpoints[j] = VaultEndpoint{Space: ep.Space, Slot: ep.Slot}
 	}

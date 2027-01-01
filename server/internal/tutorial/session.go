@@ -19,8 +19,11 @@ type Packet struct {
 	Body []byte
 }
 type Session struct {
+	Arbitrator             *catalog.Arbitrator567
+	ArbEntry               *characters.ArbitratorEntry567
 	QuestPreviewExperience uint32
 	QuestExperiencePreview func(uint16) (uint32, error)
+	GuildProgressRules     *catalog.GuildProgressRules
 	CardTemplate           uint32
 	CardGold               uint32
 	CardClaimed            bool
@@ -34,34 +37,42 @@ type Session struct {
 	FatigueUsed            uint16
 	EntryCosts             []characters.DungeonEntryCost
 	Order                  *catalog.OrderLootRoll
+	NightmareRecovery      *characters.NightmareRecoveryUse
 	PrimevalRoad           *catalog.PrimevalRoad
 	originBranch           uint32 // visited origin map, retained after returning to the crack
 	OrderMail              bool
 	orderName              []byte
 	orderItems             []characters.MailAttachment
+	orderOmen              *catalog.OrderOmenDecision
 	Gate                   bool
 	Active                 bool
 	Graduated              bool
 	Normal                 bool
+	Training               bool
 	// Scripted scenes acknowledge actor removal without battle settlement.
-	CinematicOnly bool
+	CinematicOnly      bool
+	EpilogueMovies567  map[uint32]bool
+	EpilogueSettled567 bool
 	// Raid scenes share map loading and death acknowledgements, but the
 	// raid session owns progress. Never start ordinary reward settlement.
 	Raid            bool
 	RaidRoomCleared bool
 	// A scripted course can restrict exits and allow directed links between
 	// non-adjacent rooms. The destination must still exist in this maze.
-	RaidExitAllowed    func(from, to [2]byte, adjacent bool) bool
-	Completed          bool
-	BossTarget         uint16
-	BossCheckRequested bool
-	RoomDead           map[uint32]map[uint16]bool
-	Loaded             bool
-	Room               catalog.Room
-	Dead               map[uint16]bool
+	RaidExitAllowed                 func(from, to [2]byte, adjacent bool) bool
+	Completed                       bool
+	destiny3LifeEnabled             bool
+	destiny3Lives, destiny3LifeUsed uint32
+	BossTarget                      uint16
+	BossCheckRequested              bool
+	RoomDead                        map[uint32]map[uint16]bool
+	Loaded                          bool
+	Room                            catalog.Room
+	Dead                            map[uint16]bool
 	// Life is separate from the per-room monster death records above.
 	life                playerLife
 	legion              *legionLife
+	raidRevive          *RaidReviveBudget
 	Odyssey             bool
 	OdysseyDrops        *catalog.OdysseyDrops
 	odysseyMaze         *catalog.OdysseyMaze
@@ -111,6 +122,21 @@ func New(c catalog.Starter, d catalog.Dungeons, job byte, actor uint16) (*Sessio
 	return nil, fmt.Errorf("source tutorial start room absent")
 }
 func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
+	if s.Arbitrator != nil && id != 37 {
+		if id == 16 {
+			return s.StartArbitrator567(b)
+		}
+		return s.arb567(id, b)
+	}
+	if s.Training {
+		switch id {
+		case 15, 16, 45:
+			return s.trainingHandle(id, b)
+		case 37: // Use current ordinary loading response.
+		default:
+			return nil, fmt.Errorf("training command cannot settle or mutate inventory")
+		}
+	}
 	if s.Dungeon.TrainingRoom {
 		switch id {
 		case 39, 46, 69, 70, 71, 72:
@@ -171,7 +197,7 @@ func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
 			if s.Odyssey && at == 4 && v == s.odysseyMaze.Difficulty {
 				continue
 			}
-			if at == 4 && s.Normal && !s.Odyssey && s.Dungeon.SeonNormal() {
+			if at == 4 && s.Normal && !s.Odyssey && (s.Dungeon.SeonNormal() || s.Dungeon.SeaRoute567()) {
 				if v > 4 || v != s.Dungeon.Difficulty {
 					return nil, fmt.Errorf("Seon difficulty differs from admission")
 				}
@@ -226,14 +252,18 @@ func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
 		state = append(state, 1)
 		if s.Order != nil && s.PrimevalRoad == nil {
 			first := s.orderStateID()
-			return []Packet{
+			packets := []Packet{
 				{"order_loading_ack", 1, 37, []byte{1}},
 				{"order_actor_state", 0, 3, state},
-				{"order_state", 0, first, gamewire.OrderAbyssState(s.Completed)},
-				{"order_counter", 0, first + 1, gamewire.OrderAbyssCounter()},
-				{"order_grade", 0, first + 2, gamewire.OrderAbyssGrade(s.Order.PrimerGrade, s.Order.OathGrade)},
-				{"order_loaded", 0, 30, make([]byte, 5)},
-			}, nil
+			}
+			if first != 0 {
+				packets = append(packets,
+					Packet{"order_state", 0, first, s.orderAbyssState(s.Completed)},
+					Packet{"order_counter", 0, first + 1, s.orderAbyssCounter()},
+					Packet{"order_grade", 0, first + 2, gamewire.OrderAbyssGrade(s.Order.PrimerGrade, s.Order.OathGrade)},
+				)
+			}
+			return append(packets, Packet{"order_loaded", 0, 30, make([]byte, 5)}), nil
 		}
 		return []Packet{{"tutorial_loading_ack", 1, 37, []byte{1}}, {"tutorial_actor_state", 0, 3, state}, {"tutorial_loaded", 0, 30, make([]byte, 5)}}, nil
 	case 191:
@@ -397,7 +427,9 @@ func (s *Session) Handle(id uint16, b []byte) ([]Packet, error) {
 		// Venus and Primeval Road send a 56-byte check after the last
 		// C39. Do not treat the extended packet as evidence of a kill.
 		roadClear := s.PrimevalRoad != nil && s.Dungeon.ID == catalog.PrimevalRoadDungeonID && s.Completed && s.Room.ID == s.Dungeon.ClearMap && s.BossTarget != 0
-		extended := len(b) == 56 && (s.Raid && s.RaidRoomCleared || roadClear || s.Odyssey)
+		// Order dungeons can send the same extended confirmation after a verified C39 clear.
+		orderClear := s.Order != nil && s.PrimevalRoad == nil && s.Completed
+		extended := len(b) == 56 && (s.Raid && s.RaidRoomCleared || roadClear || s.Odyssey || orderClear)
 		if !s.Active || !s.Loaded || (len(b) != 48 && !extended) || binary.LittleEndian.Uint16(b) != s.Actor || s.Room.DynamicBoss == 0 && [2]byte{s.Room.X, s.Room.Y} != s.Dungeon.Boss {
 			return nil, fmt.Errorf("invalid boss check")
 		}
@@ -501,6 +533,10 @@ func (s *Session) moveRoom(x, y byte, ack bool) ([]Packet, error) {
 		if !s.canMovePrimevalRoad([2]byte{x, y}) {
 			return nil, fmt.Errorf("closed primeval road exit")
 		}
+	} else if s.Dungeon.SeaRoute567() {
+		if !s.Dungeon.SeaAllowsMove567([2]byte{s.Room.X, s.Room.Y}, [2]byte{x, y}) {
+			return nil, fmt.Errorf("closed sea route exit")
+		}
 	} else if s.Odyssey {
 		if !s.odysseyExit([2]byte{x, y}) {
 			return nil, fmt.Errorf("closed odyssey exit")
@@ -508,6 +544,10 @@ func (s *Session) moveRoom(x, y byte, ack bool) ([]Packet, error) {
 	} else if s.Raid && s.RaidExitAllowed != nil {
 		if !s.RaidExitAllowed([2]byte{s.Room.X, s.Room.Y}, [2]byte{x, y}, adjacent) {
 			return nil, fmt.Errorf("closed course exit")
+		}
+	} else if s.Training {
+		if x == s.Room.X && y == s.Room.Y {
+			return nil, fmt.Errorf("training move to current room")
 		}
 	} else if !adjacent && !s.Dungeon.TrainingRoom {
 		return nil, fmt.Errorf("non-adjacent tutorial transition")
@@ -599,7 +639,8 @@ func (s *Session) Start() ([]Packet, error) {
 	s.Active = true
 	s.StartedAt = time.Now()
 	info := gamewire.DungeonInfo(s.Dungeon, uint64(seed))
-	if s.Dungeon.TrainingRoom {
+	if s.Training || s.Dungeon.TrainingRoom {
+		info[8], info[9] = s.Dungeon.Start[0], s.Dungeon.Start[1]
 		info[12], info[16] = 1, 1
 	}
 	if s.Odyssey {
@@ -633,7 +674,7 @@ func (s *Session) spendRoomFatigue(room catalog.Room) ([]Packet, error) {
 			if len(s.EntryCosts) != 0 {
 				return nil, fmt.Errorf("unexpected primeval ticket charge")
 			}
-		} else if len(s.EntryCosts) == 0 || len(s.EntryCosts) != len(s.Dungeon.EntryCosts) {
+		} else if (!s.Dungeon.SeaRoute567() && len(s.EntryCosts) == 0) || len(s.EntryCosts) != len(s.Dungeon.EntryCosts) {
 			return nil, fmt.Errorf("missing dungeon entry costs")
 		}
 		receipt, err := s.Store.ChargeDungeonEntry(context.Background(), s.Role, s.Run, s.Dungeon.EntryFatigue, s.EntryCosts)
@@ -651,6 +692,19 @@ func (s *Session) spendRoomFatigue(room catalog.Room) ([]Packet, error) {
 		}
 		return append(packets, Packet{"fatigue_updated", 0, 36, gamewire.FatigueState(receipt.Used, receipt.Limit)}), nil
 	}
+	if s.Dungeon.SeaRoute567() && s.Dungeon.SeaRoomFatigue567 > 0 {
+		// Source room cost, capped by remaining daily fatigue at admission;
+		// an active run can finish after its last fatigue point is spent.
+		if s.Active && s.FatigueUsed >= s.FatigueLimit {
+			return nil, nil
+		}
+		receipt, err := s.Store.ChargeDungeonEntry(context.Background(), s.Role, fmt.Sprintf("%s-sea-room-%d", s.Run, room.ID), s.Dungeon.SeaRoomFatigue567, nil)
+		if err != nil {
+			return nil, err
+		}
+		s.FatigueUsed, s.FatigueLimit = receipt.Used, receipt.Limit
+		return []Packet{{"fatigue_updated", 0, 36, gamewire.FatigueState(receipt.Used, receipt.Limit)}}, nil
+	}
 	used, limit, _, err := s.Store.SpendFatigue(context.Background(), s.Role, fmt.Sprintf("fatigue:%s:%d", s.Run, room.ID), 1)
 	if err != nil {
 		return nil, err
@@ -660,6 +714,15 @@ func (s *Session) spendRoomFatigue(room catalog.Room) ([]Packet, error) {
 }
 
 func (s *Session) completeBoss() ([]Packet, error) {
+	if s.Dungeon.ID == catalog.EpilogueDungeon567 && s.Dungeon.QuestID == catalog.EpilogueQuest567 && s.CinematicOnly {
+		if !s.EpilogueSettled567 && s.Loaded && s.Room.ID == catalog.EpilogueLastMap567 && s.EpilogueMovies567[s.Room.ID] && s.BossTarget != 0 && s.Dead[s.BossTarget] && s.OnClear != nil {
+			if e := s.OnClear(s.Room.ID); e != nil {
+				return nil, e
+			}
+			s.EpilogueSettled567 = true
+		}
+		return nil, nil
+	}
 	if s.CinematicOnly || s.Raid || s.Completed || s.BossTarget == 0 || !s.Dead[s.BossTarget] {
 		return nil, nil
 	}
@@ -708,8 +771,8 @@ func (s *Session) completeBoss() ([]Packet, error) {
 		packets = append(packets, Packet{"quest_dungeon_boss_confirmed", 0, 115, binary.LittleEndian.AppendUint16([]byte{1, 1}, s.BossTarget)})
 	}
 	if s.Order != nil {
-		if s.PrimevalRoad == nil {
-			packets = append(packets, Packet{"order_cleared", 0, s.orderStateID(), gamewire.OrderAbyssState(true)})
+		if first := s.orderStateID(); s.PrimevalRoad == nil && first != 0 {
+			packets = append(packets, Packet{"order_cleared", 0, first, s.orderAbyssState(true)})
 		}
 		return append(packets, Packet{"order_clear_enabled", 0, 31, gamewire.OrderClearNotice(uint32(time.Since(s.StartedAt).Milliseconds()))}), nil
 	}

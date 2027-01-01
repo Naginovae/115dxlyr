@@ -110,7 +110,11 @@
     </Border>
     <TextBlock Text="选择已适配的 56.7.15 客户端，服务未启动时会自动启动。" Foreground="#536A78" TextWrapping="Wrap" Margin="0,11,0,0" FontSize="12"/>
     <Button Name="Game" Height="51" FontWeight="SemiBold" FontSize="17" Margin="0,26,0,10" Content="启动客户端"/>
+    <Grid>
+     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="8"/><ColumnDefinition/></Grid.ColumnDefinitions>
     <Button Name="GM" Content="打开 GM 工具" Height="42" Style="{StaticResource Small}" FontSize="14"/>
+     <Button Grid.Column="2" Name="RapidFire" Content="连发设置" Height="42" Style="{StaticResource Small}" FontSize="14"/>
+    </Grid>
    </StackPanel>
    <Border Grid.Row="2" BorderBrush="#DCE3E7" BorderThickness="0,1,0,0" Padding="0,11,0,0">
     <TextBlock Name="Message" TextWrapping="Wrap" MinHeight="40" LineHeight="20" FontSize="13" Foreground="#496477"/>

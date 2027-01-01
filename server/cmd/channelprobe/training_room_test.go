@@ -36,7 +36,11 @@ func TestTrainingRoomCatalog(t *testing.T) {
 	if dir == "" {
 		t.Skip("set DNF_TEST_CATALOG_DIR for Pungjin scripts")
 	}
-	a, err := pvf.OpenScriptCache(filepath.Join(dir, "scripts.db"))
+	cache := os.Getenv("DNF_TEST_SCRIPT_CACHE")
+	if cache == "" {
+		cache = filepath.Join(dir, "scripts.db")
+	}
+	a, err := pvf.OpenScriptCache(cache)
 	if err != nil {
 		t.Fatal(err)
 	}

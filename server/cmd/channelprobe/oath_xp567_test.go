@@ -71,6 +71,16 @@ func TestOathXP507(t *testing.T) {
 		check(e)
 		check(store.OpenGameplay(ctx))
 	}
+	// Construct the pre-update table, then ensure the migration retains its
+	// original ETC experience source and counters rather than resetting anything.
+	edit("CREATE TABLE account_oath_xp567(account TEXT NOT NULL, season INTEGER NOT NULL, source INTEGER NOT NULL, total INTEGER NOT NULL, week INTEGER NOT NULL, uses INTEGER NOT NULL, weekly INTEGER NOT NULL, PRIMARY KEY(account,season,source))")
+	edit("INSERT INTO account_oath_xp567 VALUES('local-stage1',1,400002339,10000,0,1,10000)")
+	migrated, err := store.OathProgress567(ctx, time.Now())
+	check(err)
+	if migrated.XP != 10000 {
+		t.Fatalf("old table data lost %v", migrated)
+	}
+	edit("DELETE FROM account_oath_xp567")
 	item, err := store.GrantBagItem(ctx, role.ID, "test-oath", 490043425, 2, 100, "[etc]")
 	check(err)
 	req := make([]byte, 80)
@@ -163,11 +173,115 @@ func TestOathXP507(t *testing.T) {
 	_, err = store.GrantBagItem(ctx, role.ID, "test-limit", 490043425, 2, 100, "[etc]")
 	check(err)
 	edit("UPDATE account_oath_xp567 SET total=?", season.MaximumXP()-2)
+	var replay oathXPReplay567
+	_, err = replay.handle(store, role, season, tickets, req, true, 11)
+	check(err)
+	assertState(1, season.MaximumXP()+9998)
+	_, err = replay.handle(store, role, season, tickets, req, true, 11)
+	check(err)
+	assertState(1, season.MaximumXP()+9998)
+	_, err = replay.handle(store, role, season, tickets, req, true, 12)
+	check(err)
+	assertState(0, season.MaximumXP()+19998)
+	_, err = replay.handle(store, role, season, tickets, req, true, 12)
+	check(err)
+	assertState(0, season.MaximumXP()+19998)
+	_, err = replay.handle(store, role, season, tickets, req, true, 11)
+	check(err)
+	assertState(0, season.MaximumXP()+19998)
+	if season.Level(115, season.MaximumXP()+19998) != 120 {
+		t.Fatal("exceeded level chart")
+	}
+	_, err = store.GrantBagItem(ctx, role.ID, "overflow", 490043425, 1, 100, "[etc]")
+	check(err)
+	edit("UPDATE account_oath_xp567 SET total=?", uint32(0xffffffff)-1)
+	if _, err = use(true); err == nil {
+		t.Fatal("overflow accepted")
+	}
+	assertState(1, uint32(0xffffffff)-1)
+	// A limited source still respects its level cap and documented penalty.
+	normal, err := store.GrantBagItem(ctx, role.ID, "normal", 10419312, 3, 100, "[etc]")
+	check(err)
+	binary.LittleEndian.PutUint16(req, normal.Slot)
+	if _, err = use(true); err == nil {
+		t.Fatal("limited item spent at full season")
+	}
+	edit("UPDATE account_oath_xp567 SET total=?", season.MaximumXP()-2)
 	_, err = use(true)
 	check(err)
-	assertState(1, season.MaximumXP())
-	if _, err := use(true); err == nil {
-		t.Fatal("consumed at max level")
+	state, err := store.OathProgress567(ctx, time.Now())
+	check(err)
+	if state.XP != season.MaximumXP() {
+		t.Fatalf("limited item failed to clamp: %v", state)
 	}
-	assertState(1, season.MaximumXP())
+	if !containsNormalSource(state.Week, 2, 1) {
+		t.Fatalf("limited source not encoded: %v", state)
+	}
+	if _, err = use(true); err == nil {
+		t.Fatal("limited item spent when full")
+	}
+	edit("UPDATE account_oath_xp567 SET total=weekly WHERE source_type=6")
+	edit("UPDATE account_oath_xp567 SET total=280897,weekly=280897 WHERE source_type=1")
+	before, err := store.OathProgress567(ctx, time.Now())
+	check(err)
+	got, err = use(true)
+	check(err)
+	after, err := store.OathProgress567(ctx, time.Now())
+	check(err)
+	if after.XP-before.XP != 252 {
+		t.Fatalf("penalty not applied: %d", after.XP-before.XP)
+	}
+	if !containsNormalSource(after.Week, 281149, 2) {
+		t.Fatalf("bad source counter %v", after)
+	}
+	items, err := store.Items(ctx, role.ID)
+	check(err)
+	normalLeft, _ := findSlotItem(items, 0, normal.Slot)
+	if normalLeft.Quantity != 1 {
+		t.Fatalf("limited consumption %d", normalLeft.Quantity)
+	}
+
+}
+
+func containsNormalSource(rows []characters.OathWeek567, xp, count uint32) bool {
+	for _, r := range rows {
+		if r.Source == 100005254 && r.SourceType == 1 && r.XP == xp && r.Count == count {
+			return true
+		}
+	}
+	return false
+}
+
+func TestOathExperienceRules567(t *testing.T) {
+	path := os.Getenv("DNF_TEST_SCRIPT_CACHE")
+	if path == "" {
+		t.Skip("requires CN season tables")
+	}
+	cache, err := pvf.OpenScriptCache(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cache.Close()
+	season, err := catalog.LoadOathSeason567(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []struct {
+		id, xp, typ uint32
+		uncapped    bool
+	}{{490043425, 10000, 6, true}, {490043176, 10000, 6, true}, {490039819, 10000, 6, true}, {490043856, 50000, 6, true}, {490044184, 3000, 6, true}, {490044186, 24000, 6, true}, {10419312, 504, 1, false}, {10419313, 500, 2, false}, {10419540, 2000, 5, false}, {10414836, 1, 3, false}} {
+		r := season.ExperienceRule(v.id, 115)
+		if r.XP != v.xp || r.SourceType != v.typ || r.Uncapped() != v.uncapped {
+			t.Fatalf("%d %+v", v.id, r)
+		}
+	}
+	r := season.ExperienceRule(10419312, 115)
+	for weekly, want := range map[uint64]uint32{0: 504, 280896: 504, 280897: 252, 345408: 252, 345409: 100, 372288: 100, 372289: 5} {
+		if r.Gain(weekly) != want {
+			t.Fatalf("weekly %d -> %d want %d", weekly, r.Gain(weekly), want)
+		}
+	}
+	if season.ExperienceRule(490043425, 115).Gain(100000000) != 10000 {
+		t.Fatal("event weekly cap")
+	}
 }

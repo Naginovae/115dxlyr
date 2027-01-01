@@ -91,14 +91,20 @@ func AttachActorBasic565Equipment(base []byte, items []characters.Item) ([]byte,
 		var row [actorBasic565EquipmentRowSize]byte
 		row[0] = byte(item.Slot)
 		binary.LittleEndian.PutUint32(row[1:5], item.Template)
-		binary.LittleEndian.PutUint32(row[22:26], item.AvatarLook.Template)
+		if item.Slot < 12 && item.Slot != 9 && item.AvatarLook != nil {
+			binary.LittleEndian.PutUint32(row[22:26], item.AvatarLook.Template)
+		}
 		rows = append(rows, row[:]...)
 	}
 	out := make([]byte, 0, len(base)+len(rows))
 	out = append(out, base[:countPos]...)
 	out = append(out, byte(len(worn)))
 	out = append(out, rows...)
-	return appendCreatureAppearance(out, base[countPos+1:], items)
+	tail, err := withNameTagTail567(base[countPos+1:], items)
+	if err != nil {
+		return nil, err
+	}
+	return appendCreatureAppearance(out, tail, items)
 }
 
 // UserInfoBasic565WithEquipment builds the structural profile then attaches

@@ -213,3 +213,39 @@ func TestOrderNavigationFullBag(t *testing.T) {
 		t.Fatal("pending reward not restored exactly once", err)
 	}
 }
+
+func TestOrderNavigationAbyssAbandonBeforeSettlement(t *testing.T) {
+	for _, id := range []uint32{100005014, 100005067, 100005068} {
+		s, town := navigationSession(t)
+		s.Dungeon.ID = id
+		s.Completed = false
+		s.ResultPackets = nil
+		origin := town.Position
+		for _, opt := range []byte{0, 1, 5} {
+			if _, err := orderResult(s, town, catalog.Dungeons{}, nil, nil, "test", 72, []byte{1, opt, 0}); err == nil || !s.Active {
+				t.Fatalf("dungeon %d allowed option %d before settlement", id, opt)
+			}
+		}
+		if _, err := orderResult(s, town, catalog.Dungeons{}, nil, nil, "test", 72, []byte{1, 2, 2}); err == nil || !s.Active {
+			t.Fatal("malformed exit accepted")
+		}
+		reward := characters.MailAttachment{Template: 10362429, Count: 7, StackLimit: 999, Kind: "[material]"}
+		if err := s.Store.RecordOrderDrops(t.Context(), s.Role, s.Run, 8192, []characters.MailAttachment{reward}); err != nil {
+			t.Fatal(err)
+		}
+		tr, err := orderResult(s, town, catalog.Dungeons{}, nil, nil, "test", 72, []byte{1, 2, 0})
+		if err != nil || !tr.town || tr.gate || tr.next != nil || s.Active || s.Completed || town.Position != origin {
+			t.Fatalf("early exit %d: %+v %v", id, tr, err)
+		}
+		navigationIDs(t, tr.packets, 72, 23, 24, 36, 3, 13)
+		if got, _, err := s.Store.FatigueState(t.Context(), s.Role); err != nil || got != 0 {
+			t.Fatal("exit charged fatigue", got, err)
+		}
+		if _, err := orderResult(s, town, catalog.Dungeons{}, nil, nil, "test", 72, []byte{1, 2, 0}); err == nil {
+			t.Fatal("duplicate exit accepted")
+		}
+		if len(recoverOrderPackets(s)) != 0 {
+			t.Fatal("duplicate reward recovery")
+		}
+	}
+}

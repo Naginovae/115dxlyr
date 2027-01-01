@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	"dnflocal/internal/catalog"
@@ -24,6 +25,9 @@ func TestArtifactAvatar567SessionReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
+	a.SetPermanentItems(true)
+	gamewire.SetPermanentItems(true, nil)
+	defer gamewire.SetPermanentItems(false, nil)
 	gear, err := catalog.NewPVFEquipmentLookup(a)
 	if err != nil {
 		t.Fatal(err)
@@ -46,9 +50,27 @@ func TestArtifactAvatar567SessionReplay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	wantRole, wantType := int64(3), byte(14)
+	if raw := os.Getenv("DNF_TEST_ARTIFACT_ROLE"); raw != "" {
+		v, e := strconv.ParseInt(raw, 10, 64)
+		if e != nil {
+			t.Fatal(e)
+		}
+		wantRole = v
+	}
+	if raw := os.Getenv("DNF_TEST_ARTIFACT_TYPE"); raw != "" {
+		v, e := strconv.ParseUint(raw, 10, 8)
+		if e != nil {
+			t.Fatal(e)
+		}
+		wantType = byte(v)
+	}
+	prior := itemByTemplate
+	defer func() { itemByTemplate = prior }()
+	itemByTemplate = gear.Item
 	var role characters.Role
 	for _, r := range roles {
-		if r.ID == 3 {
+		if r.ID == wantRole {
 			role = r
 		}
 	}
@@ -58,10 +80,10 @@ func TestArtifactAvatar567SessionReplay(t *testing.T) {
 	}
 	var s artifactSession567
 	s.syncOutfit(gear, role, items)
-	if s.form != 1 || s.outfit.kind != 14 || s.outfit.role != 3 {
+	if s.form != 1 || s.outfit.kind != wantType || s.outfit.role != wantRole {
 		t.Fatal(role.ID, role.Level, s)
 	}
-	base, err := gamewire.UserInfoBasic565WithEquipment(uint16(role.ID), role.Name, role.Profession, role.PackedGrowth(), role.Level, items)
+	base, err := gamewire.UserInfoBasic565WithEquipment(uint16(role.ID), role.Name, role.Profession, role.PackedGrowth(), role.Level, validatedMigratedLooks(items))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -74,7 +96,7 @@ func TestArtifactAvatar567SessionReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		m, err = s.project(m)
+		m, err = s.project(m, true)
 		if err != nil {
 			t.Fatal(err)
 		}

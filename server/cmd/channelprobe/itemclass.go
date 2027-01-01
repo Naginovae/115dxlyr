@@ -62,6 +62,23 @@ func avatarPartIndex(template uint32) (byte, bool) {
 //
 // 删格行(`template == ^uint32(0)`)与目录里查不到的模板都返回假:`0x145F17180` 本体是
 // `test rax,rax / je → xor al,al`,定义取不到就直接返回假,连 0x848 都不读。
+func cloneAvatarClassifier(template uint32) (byte, bool, bool) {
+	part, ok := avatarPartIndex(template)
+	if !ok {
+		return 0, false, false
+	}
+	item, ok := itemByTemplate(template)
+	if !ok {
+		return 0, false, false
+	}
+	for _, t := range catalog.SectionTokens(item.Source, "[item category]") {
+		if t.Text == "clear avatar" {
+			return part, true, true
+		}
+	}
+	return part, false, true
+}
+
 func avatarTypeRow(template uint32) bool {
 	_, ok := avatarPartIndex(template)
 	return ok
@@ -84,12 +101,18 @@ func spaceRowsFor(items []characters.Item, space byte) []gamewire.SpaceRow {
 		if item.Space != space {
 			continue
 		}
-		rows = append(rows, gamewire.SpaceRow{
-			Record:                gamewire.StoredItemRecord(item),
-			AvatarLook:            item.AvatarLook.Template,
+		row := gamewire.SpaceRow{
+			Record: gamewire.StoredItemRecord(item),
+
 			TableTypeAtMostEleven: avatarTypeRow(item.Template),
 			CreatureLevel:         gamewire.CreatureLevel(item),
-		})
+			LegacyImported:        item.LegacyImported,
+			AvatarLookTemplate:    validMigratedAvatarLook(item),
+		}
+		if workshopDyeWire567 && space == 1 {
+			row.BlockB = item.AvatarAux
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }

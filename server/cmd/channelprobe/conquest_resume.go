@@ -21,7 +21,15 @@ type conquestResumes struct {
 }
 
 func (b *conquestResumes) disconnect(now time.Time, s *conquestSession) {
-	if s == nil || !s.paid || s.course == nil || s.key == 0 || len(s.party) == 0 ||
+	if s != nil && s.dream != nil && s.dreamStore != nil {
+		_, _ = s.dreamStore.UpdateDream567(context.Background(), s.owner, s.run, s.course.dream, "disconnect", 0, 0, 0, 0, now)
+		return
+	}
+	if s != nil && s.ember != nil && s.emberStore != nil {
+		_, _ = s.emberStore.EmberUpdate567(context.Background(), s.owner, s.run, s.course.ember, "disconnect", 0, 0, 0, 0, now)
+		return
+	}
+	if s == nil || !s.paid || s.course == nil || s.course.worldBoss != nil || s.key == 0 || len(s.party) == 0 ||
 		s.phase != conquestPlaying && s.phase != conquestRetreated || !now.Before(s.deadline) {
 		return
 	}

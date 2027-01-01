@@ -136,3 +136,24 @@ func EmblemReply567(r characters.EmblemChange567, success bool) []byte {
 	}
 	return b
 }
+
+// Preserve all native socket template fields, including group 4's six slots.
+// Only write the first 3 bytes of each existing 4-byte resonance group header.
+func WithActorSymbols567(body []byte, symbols [15]byte) ([]byte, error) {
+	if _, e := characters.SymbolFame567(symbols[:]); e != nil {
+		return nil, e
+	}
+	at, e := ActorEmblemOffset567(body)
+	if e != nil {
+		return nil, e
+	}
+	out := append([]byte(nil), body...)
+	for i := 0; i < 5; i++ {
+		pos := at + 20*i
+		if out[pos] != byte(i) {
+			return nil, fmt.Errorf("invalid symbol group header")
+		}
+		copy(out[pos:pos+3], symbols[3*i:3*i+3])
+	}
+	return out, nil
+}

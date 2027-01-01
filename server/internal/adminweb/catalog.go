@@ -27,7 +27,13 @@ type Item struct {
 }
 
 func (v Item) attachment(count uint32) characters.MailAttachment {
-	return characters.MailAttachment{Template: v.ID, Count: count, StackLimit: v.StackLimit, Kind: v.Kind, Equipment: !v.Stackable, Avatar: !v.Stackable && strings.Contains(v.Kind, "avatar"), Durability: uint16(v.Durability)}
+	_, kindAvatar := characters.AvatarPartKind(v.Kind)
+	avatar := !v.Stackable && kindAvatar
+	space := byte(0)
+	if avatar {
+		space = 1
+	}
+	return characters.MailAttachment{Template: v.ID, Count: count, StackLimit: v.StackLimit, Kind: v.Kind, Equipment: !v.Stackable, Avatar: avatar, Space: space, Durability: uint16(v.Durability)}
 }
 
 const itemColumns = `SELECT i.id, i.name, i.kind, i.source, i.sha, i.stackable, i.stack_limit,
@@ -54,7 +60,8 @@ func (s *Server) readItem(row interface{ Scan(...any) error }) (Item, error) {
 		return Item{}, err
 	}
 	s.checkAttachment(&v)
-	v.CNMail = s.CNMail && s.Direct && v.MailReason == "" && (characters.CNMail{Attachment: v.attachment(1)}).Supported()
+	a := v.attachment(1)
+	v.CNMail = s.CNMail && s.Direct && v.MailReason == "" && (!a.Avatar || s.AvatarEquipment != nil) && (characters.CNMail{Attachment: a}).Supported()
 	v.Detail = partLabel(v)
 	v.CanGrow = s.Direct && v.canGrow() && v.MailReason == ""
 	v.CanAmplify = v.CanGrow && s.Amplification != nil && v.Rarity != nil && *v.Rarity >= 0 && *v.Rarity < len(s.Amplification.RarityNames)

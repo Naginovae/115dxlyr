@@ -2,6 +2,7 @@ package adminweb
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"slices"
 	"strings"
@@ -11,20 +12,47 @@ import (
 )
 
 type inspectedItem struct {
-	Space         byte   `json:"space"`
-	Slot          uint16 `json:"slot"`
-	Template      uint32 `json:"template"`
-	Name          string `json:"name"`
-	Kind          string `json:"kind"`
-	Quantity      uint32 `json:"quantity"`
-	Stackable     bool   `json:"stackable"`
-	Durability    uint16 `json:"durability"`
-	Reinforcement byte   `json:"reinforcement"`
-	Forge         byte   `json:"forge"`
-	AmplifyType   byte   `json:"amplify_type"`
-	AmplifyValue  uint16 `json:"amplify_value"`
-	Card          uint32 `json:"card"`
-	CardLevel     byte   `json:"card_level"`
+	Space            byte              `json:"space"`
+	Slot             uint16            `json:"slot"`
+	Template         uint32            `json:"template"`
+	Name             string            `json:"name"`
+	Kind             string            `json:"kind"`
+	Quantity         uint32            `json:"quantity"`
+	Stackable        bool              `json:"stackable"`
+	Durability       uint16            `json:"durability"`
+	Reinforcement    byte              `json:"reinforcement"`
+	Forge            byte              `json:"forge"`
+	AmplifyType      byte              `json:"amplify_type"`
+	AmplifyValue     uint16            `json:"amplify_value"`
+	Card             uint32            `json:"card"`
+	CardLevel        byte              `json:"card_level"`
+	NativeTitlePool  uint16            `json:"native_title_pool,omitempty"`
+	NativeTitleIndex byte              `json:"native_title_index,omitempty"`
+	NativeOddOptions []nativeOddOption `json:"native_odd_options,omitempty"`
+}
+
+type nativeOddOption struct {
+	Type  byte `json:"type"`
+	Value int8 `json:"value"`
+}
+
+func nativeItemAttributes(template uint32, space byte, state []byte) (uint16, byte, []nativeOddOption) {
+	if len(state) != 212 {
+		return 0, 0, nil
+	}
+	if space == 47 || template == 400410181 {
+		var rows []nativeOddOption
+		for i := 0; i < 4; i++ {
+			if state[128+i] != 0 {
+				rows = append(rows, nativeOddOption{state[128+i], int8(state[132+i])})
+			}
+		}
+		return 0, 0, rows
+	}
+	if template >= 400330836 && template <= 400330885 {
+		return binary.LittleEndian.Uint16(state[97:99]), state[99], nil
+	}
+	return 0, 0, nil
 }
 
 type inspectedQuest struct {
@@ -70,6 +98,7 @@ func (s *Server) inspect(ctx context.Context, role int64) (any, error) {
 			row.Reinforcement, row.Forge = meta.Reinforcement, meta.Forge
 			row.AmplifyType, row.AmplifyValue = meta.AmplifyType, meta.AmplifyValue
 			row.Card, row.CardLevel = meta.Card, meta.CardLevel
+			row.NativeTitlePool, row.NativeTitleIndex, row.NativeOddOptions = nativeItemAttributes(item.Template, item.Space, item.State)
 		}
 		out.Items = append(out.Items, row)
 	}

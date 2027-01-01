@@ -168,6 +168,12 @@ func TestV5MailScriptsAndEquipment(t *testing.T) {
 		}
 		amplified, equipped := 0, 0
 		for _, it := range got {
+			if it.Space == 1 {
+				if len(it.State) != 212 || binary.LittleEndian.Uint32(it.State[2:]) != it.Template || binary.LittleEndian.Uint16(it.State[11:]) != it.Durability || it.State[10] != 0 || it.State[19] != 0 {
+					t.Fatal("avatar state not preserved", it.Template)
+				}
+				continue
+			}
 			if len(it.State) == 0 || it.Space == 7 {
 				continue
 			}

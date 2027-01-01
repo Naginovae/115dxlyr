@@ -1,7 +1,9 @@
 package characters
 
 import (
+	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -56,8 +58,9 @@ type PassAction567 struct {
 	Bind     bool
 	Activate bool
 	Claim    bool
-	Level    int // zero means all unlocked levels
-	Track    int // 0 free, 1 premium, -1 both
+	Level    int  // zero means all unlocked levels
+	Through  bool // claim all eligible stages up to Level, not only that stage
+	Track    int  // 0 free, 1 premium, -1 both
 	Visit    bool
 	Key      string
 	Gains    map[string]uint32
@@ -78,7 +81,7 @@ func (s *Store) OpenPass567(ctx context.Context) error {
 		return err
 	}
 	_, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS pass_567(account TEXT NOT NULL,event INTEGER NOT NULL,state TEXT NOT NULL,PRIMARY KEY(account,event));
- CREATE TABLE IF NOT EXISTS pass_actions_567(account TEXT NOT NULL,event INTEGER NOT NULL,role INTEGER NOT NULL,action TEXT NOT NULL,PRIMARY KEY(account,event,role,action))`)
+ CREATE TABLE IF NOT EXISTS pass_actions_567(account TEXT NOT NULL,event INTEGER NOT NULL,role INTEGER NOT NULL,action TEXT NOT NULL,PRIMARY KEY(account,event,role,action)); CREATE TABLE IF NOT EXISTS pass_action_payload567(account TEXT NOT NULL,event INTEGER NOT NULL,role INTEGER NOT NULL,action TEXT NOT NULL,payload BLOB NOT NULL,PRIMARY KEY(account,event,role,action))`)
 	return err
 }
 
@@ -131,6 +134,24 @@ func (s *Store) ApplyPass567(ctx context.Context, role int64, p *PassPlan567, a 
 	if p == nil || role <= 0 || a.At.IsZero() || a.Level < 0 || a.Level > 40 || a.Track < -1 || a.Track > 1 || (len(a.Gains) > 0 && a.Key == "") {
 		return out, errors.New("invalid pass request")
 	}
+	if a.Through && !a.Claim || len(a.Gains) > 0 && (a.Bind || a.Activate || a.Claim || a.Visit) || (a.Claim && (a.Bind || a.Activate)) {
+		return out, errors.New("mixed pass actions refused")
+	}
+	if a.Key != "" && len(a.Key) > 240 {
+		return out, errors.New("invalid pass receipt key")
+	}
+	for kind, n := range a.Gains {
+		known := false
+		for _, row := range p.Daily {
+			known = known || row.Kind == kind
+		}
+		for _, row := range p.Weekly {
+			known = known || row.Kind == kind
+		}
+		if !known || kind == "Attendance" || n == 0 {
+			return out, errors.New("invalid pass gain")
+		}
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return out, err
@@ -150,6 +171,23 @@ func (s *Store) ApplyPass567(ctx context.Context, role int64, p *PassPlan567, a 
 	st := &out.PassState567
 	if err = json.Unmarshal([]byte(raw), st); err != nil {
 		return out, err
+	}
+	if st.Exp > p.LevelExp[39] || st.Claimed[0]>>40 != 0 || st.Claimed[1]>>40 != 0 || (!st.Premium && st.Claimed[1] != 0) {
+		return out, errors.New("invalid persisted pass state")
+	}
+	for i, row := range p.Daily {
+		if st.Daily[i] > row.Goal {
+			return out, errors.New("invalid persisted daily progress")
+		}
+	}
+	for i, row := range p.Weekly {
+		if st.Weekly[i] > row.Goal {
+			return out, errors.New("invalid persisted weekly progress")
+		}
+	}
+	unlocked := p.Level(*st)
+	if st.Claimed[0]>>unlocked != 0 || st.Claimed[1]>>unlocked != 0 {
+		return out, errors.New("pass receipt above unlocked level")
 	}
 	if (a.Bind || (a.Activate && st.Role == 0)) && st.Role != role {
 		if !out.Eligible {
@@ -177,6 +215,21 @@ func (s *Store) ApplyPass567(ctx context.Context, role int64, p *PassPlan567, a 
 		st.Premium = true
 	}
 	if len(a.Gains) > 0 {
+		payload, e := json.Marshal(a.Gains)
+		if e != nil {
+			return out, e
+		}
+		var prior []byte
+		e = tx.QueryRowContext(ctx, "SELECT payload FROM pass_action_payload567 WHERE account=? AND event=? AND role=? AND action=?", account, p.ID, role, a.Key).Scan(&prior)
+		if e == nil {
+			if !bytes.Equal(prior, payload) {
+				return out, errors.New("pass replay payload conflict")
+			}
+			return out, nil
+		}
+		if e != sql.ErrNoRows {
+			return out, e
+		}
 		res, e := tx.ExecContext(ctx, "INSERT INTO pass_actions_567(account,event,role,action) VALUES(?,?,?,?) ON CONFLICT DO NOTHING", account, p.ID, role, a.Key)
 		if e != nil {
 			return out, e
@@ -187,6 +240,9 @@ func (s *Store) ApplyPass567(ctx context.Context, role int64, p *PassPlan567, a 
 		}
 		if n == 0 {
 			return out, nil
+		} // old receipt, no duplicate gain
+		if _, e = tx.ExecContext(ctx, "INSERT INTO pass_action_payload567 VALUES(?,?,?,?,?)", account, p.ID, role, a.Key, payload); e != nil {
+			return out, e
 		}
 	}
 	if err = p.advance(st, a); err != nil {
@@ -194,7 +250,7 @@ func (s *Store) ApplyPass567(ctx context.Context, role int64, p *PassPlan567, a 
 	}
 	if a.Claim {
 		lv := p.Level(*st)
-		if a.Level > lv || a.Track == 1 && !st.Premium {
+		if !a.Through && a.Level > lv || a.Track == 1 && !st.Premium {
 			return out, ErrPassClaim567
 		}
 		var gifts []attendanceItem
@@ -204,7 +260,7 @@ func (s *Store) ApplyPass567(ctx context.Context, role int64, p *PassPlan567, a 
 			}
 			for i := 0; i < lv; i++ {
 				bit := uint64(1) << i
-				if a.Level != 0 && a.Level != i+1 || st.Claimed[tier]&bit != 0 {
+				if a.Level != 0 && ((!a.Through && a.Level != i+1) || (a.Through && i+1 > a.Level)) || st.Claimed[tier]&bit != 0 {
 					continue
 				}
 				gifts = append(gifts, attendanceItem{asset: p.assets[tier][i]})

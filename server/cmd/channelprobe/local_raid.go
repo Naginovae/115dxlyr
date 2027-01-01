@@ -66,9 +66,10 @@ func (route localRaidRoute) recruitment(a *pvf.Archive) (catalog.RaidRecruitment
 }
 
 type localRaidChannels struct {
-	types []uint32
-	table *world.ChannelTownTable
-	wc    *catalog.WorldCatalog
+	asrahanPreFame567 uint32
+	types             []uint32
+	table             *world.ChannelTownTable
+	wc                *catalog.WorldCatalog
 }
 
 func (r localRaidChannels) enabled(typ uint32) bool {
@@ -161,6 +162,9 @@ func (r localRaidChannels) hasRoute(route localRaidRoute, qc *catalog.QuestCatal
 }
 
 func withLocalRaids(base channel.Config, table *world.ChannelTownTable, wc *catalog.WorldCatalog, qc *catalog.QuestCatalog, courses ...conquestDirectory) (channel.Config, localRaidChannels, error) {
+	return withLocalRaidsAndOrdinary(base, table, wc, qc, nil, courses...)
+}
+func withLocalRaidsAndOrdinary(base channel.Config, table *world.ChannelTownTable, wc *catalog.WorldCatalog, qc *catalog.QuestCatalog, ordinary []uint32, courses ...conquestDirectory) (channel.Config, localRaidChannels, error) {
 	if table == nil || wc == nil || qc == nil || len(wc.Source.Checksum) != 64 || wc.Source.Checksum != qc.Source.Checksum {
 		return base, localRaidChannels{}, fmt.Errorf("raid channels require matching town and quest catalogs")
 	}
@@ -178,7 +182,7 @@ func withLocalRaids(base channel.Config, table *world.ChannelTownTable, wc *cata
 	if len(r.types) == 0 {
 		return base, localRaidChannels{}, fmt.Errorf("no supported raid lobby in the active script and catalogs")
 	}
-	config, err := base.WithLocalChannelTypes(r.types...)
+	config, err := base.WithLocalChannelTypes(append(slices.Clone(r.types), ordinary...)...)
 	if err != nil {
 		return base, localRaidChannels{}, err
 	}
@@ -224,6 +228,19 @@ func (r localRaidChannels) landing(ctx context.Context, store *characters.Store,
 			if uint32(q.ID) == quest && q.Status == "completed" && q.Remaining == 0 {
 				done[quest] = true
 			}
+		}
+	}
+	if typ == world.AsrahanPreChannel567 {
+		if r.asrahanPreFame567 != 26633 {
+			return zero, fmt.Errorf("asrahan observation unavailable")
+		}
+		items, e := store.Items(ctx, role.ID)
+		if e != nil {
+			return zero, e
+		}
+		fame, _ := wornFameForRole567(role.ID, items, role.Level)
+		if fame < r.asrahanPreFame567 {
+			return zero, fmt.Errorf("asrahan fame %d below %d", fame, r.asrahanPreFame567)
 		}
 	}
 	dest, ok, reason := r.table.ProjectPosition(zero, typ, role.Level, role.Growth, complete, done)

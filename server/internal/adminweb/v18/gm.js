@@ -139,6 +139,7 @@ function switchRole(id) {
   const next = roles.find(r => r.ID === id);
   if (busy || !next || next.ID === role.ID || !allowDiscard()) return;
   clearCart();
+  clearNativePreview();
   role = next;
   $('inventory-query').value = $('mail-query').value = '';
   showRole();
@@ -150,6 +151,7 @@ async function refresh() {
   try {
     if (!meta) {
       meta = await api('meta');
+      $('native-package').hidden = !meta.specialPackages;
       initCatalog();
       $('save').textContent = [meta.build, meta.saveName].filter(Boolean).join(' · ');
       $('save').title = meta.savePath;
@@ -250,7 +252,7 @@ $('level-form').onsubmit = e => {
 };
 $('restore').onclick = () => commit('progress',{Action:'fatigue', Value:0}, '恢复疲劳至 ' + role.Fatigue);
 
-const spaces = {all:'全部',0:'主背包',1:'装扮',2:'金库',3:'穿戴',7:'宠物栏'};
+const spaces = {47:'辟邪玉 / 玉荣',12:'账号金库',all:'全部',0:'主背包',1:'装扮',2:'金库',3:'穿戴',7:'宠物栏'};
 let bag = [], space = 'all', selectedItem, mail = [], mailFilter = 'all';
 async function readBag() {
   const gen = ++inspectGen;
@@ -292,7 +294,7 @@ function renderBag() {
     for (const [name, text] of [
       ['物品 ID', v.template], ['位置',spaces[v.space] + ' · ' + v.slot], ['数量',fmt(v.quantity || 1)],
       ['类型',kind(v.kind)], ['耐久',v.durability], ['成长',growth(v.reinforcement,v.amplify_type,v.amplify_value)],
-      ['锻造',v.forge], ['附魔', v.card && '#' + v.card + ' · Lv.' + v.card_level]
+      ['锻造',v.forge], ['附魔', v.card && '#' + v.card + ' · Lv.' + v.card_level], ['原生称号附魔',v.native_title_pool && '池 '+v.native_title_pool+' / 行 '+v.native_title_index], ['辟邪玉词条',v.native_odd_options?.map(o=>'类型 '+o.type+' / 数值 '+o.value).join('；')]
     ]) if (text) data.append(el('dt',name),el('dd',text));
     detail.replaceChildren(el('div','物品详情','inventory-detail-kicker'),el('h3',v.name || '#' + v.template),data);
   };
@@ -555,5 +557,56 @@ $('mail-form').onsubmit = e => {
   } else {
     commit('grant',{Items:items},'发放至背包\n' + note);
   }
+};
+
+let nativePlan = null;
+function clearNativePreview() {
+  nativePlan = null;
+  $('native-send').disabled = true;
+  $('native-result').textContent = '';
+}
+$('native-scope').onchange = $('native-kind').onchange = clearNativePreview;
+$('native-preview').onclick = async () => {
+  if (busy || !role || !meta?.specialPackages) return;
+  clearNativePreview();
+  const request = {Kind:$('native-kind').value, All:$('native-scope').value === 'all'};
+  if (!request.All) request.Roles = [role.ID];
+  $('native-preview').disabled = true;
+  try {
+    const preview = await api('native-preview',request);
+    if (request.Kind !== $('native-kind').value || request.All !== ($('native-scope').value === 'all') || !request.All && request.Roles[0] !== role?.ID) return;
+    const rows = preview.Plan.Roles;
+    const labels = rows.map(r => r.Name + ' (#' + r.Role + ')  ' + (request.Kind === 'slots' ?
+      '槽位标记 ' + r.SlotBefore + ' → ' + r.SlotAfter :
+      r.Items.map(g => g.Kind === '[title name]' ? '技能 #' + g.Skill + ' +2 原生称号' :
+        g.OddType === 6 ? '24% 技攻玉' : g.OddType === 15 ? '固定奶玉' : '百分比奶玉').join(' / ')));
+    nativePlan = {request,preview};
+    $('native-result').textContent = '共 ' + rows.length + ' 个角色、' + preview.Items + ' 件邮件附件\n' + labels.join('\n');
+    $('native-send').disabled = false;
+  } catch(e) {say(e.message,true)}
+  finally {$('native-preview').disabled = false;}
+};
+$('native-send').onclick = async () => {
+  if (!nativePlan || busy || !role) return;
+  const current = nativePlan;
+  $('summary').textContent = [$('save').textContent,$('native-result').textContent].join('\n');
+  $('warning').textContent = $('save-note').textContent + ' 本操作仅针对上列已预览角色。';
+  const d=$('confirm'); d.returnValue='';d.showModal();
+  const ok=await new Promise(resolve=>d.onclose=()=>resolve(d.returnValue==='yes'));
+  if (!ok || nativePlan!==current || busy) return;
+  busy=true;document.body.inert=true;
+  const request={...current.request,Digest:current.preview.Digest};
+  const pendingKey=ns+'native-pending';
+  try {
+    const hash=JSON.stringify([meta.source,meta.savePath,request]);
+    let saved=JSON.parse(sessionStorage.getItem(pendingKey)||'{}');
+    if(saved.hash!==hash) saved={hash,key:Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('')};
+    sessionStorage.setItem(pendingKey,JSON.stringify(saved));
+    const result=await api('native-send',{...request,Key:saved.key});
+    sessionStorage.removeItem(pendingKey);clearNativePreview();
+    say('已处理 '+result.roles+' 个角色，'+result.items+' 封原生邮件；重新进入角色后检查。');
+    await refresh();
+  } catch(e){say(e.message,true)}
+  finally{document.body.inert=false;busy=false;}
 };
 refresh();

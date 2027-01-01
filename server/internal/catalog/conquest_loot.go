@@ -330,8 +330,7 @@ func (p *ConquestLoot) nightmareChallenge(idx *raidRewardIndex, c Conquest) erro
 	if err != nil {
 		return err
 	}
-	// Local solo follows the source's first rate bracket and the best
-	// reward rows for this month's active stage. It never uses weekly loot.
+	// Validate actual monthly rank prize definitions, but never issue them on a clear.
 	var rate []uint32
 	best := -1
 	for _, r := range table.Records {
@@ -456,7 +455,7 @@ func (p *ConquestLoot) roll(rnd OrdinaryRandom, matching bool, job *conquestJob,
 		if len(activeDungeon) != 1 || len(p.challenge[activeDungeon[0]]) == 0 {
 			return nil, fmt.Errorf("missing nightmare challenge selection")
 		}
-		picked = p.challenge[activeDungeon[0]]
+		return nil, nil // monthly rank reward requires verified complete ranking, never a clear
 	} else {
 		for range 2 {
 			r, err := pickConquestReward(rnd, p.equipment)

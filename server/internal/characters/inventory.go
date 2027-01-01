@@ -20,11 +20,14 @@ type Item struct {
 	// State is the 212-byte item state stored in item_growth for equipment
 	// that has entered the amplification growth channel. Stackable rows have
 	// no state and leave this nil.
-	State []byte
+	State     []byte
+	AvatarAux []byte
+	// LegacyImported is set from the private migration origin, not a client field.
+	LegacyImported bool
+	// Read-only link to a migrated visual source; not a replacement for the equipped clone.
+	AvatarLook *AvatarLook
 	// Creature is set only on a hatched pet. Equipment never gets a key.
 	Creature *CreatureState
-	// AvatarLook is resolved from the linked bag instance, never the clone's state.
-	AvatarLook AvatarLook `json:"-"`
 }
 
 func (s *Store) TotalExperience(ctx context.Context, role int64) (uint64, error) {
@@ -37,13 +40,15 @@ func (s *Store) TotalExperience(ctx context.Context, role int64) (uint64, error)
 }
 
 func (s *Store) OpenGameplay(ctx context.Context) error {
+	if _, err := s.db.ExecContext(ctx, avatarAppearanceTable); err != nil {
+		return err
+	}
 	if err := s.OpenInventoryUpgrade(ctx); err != nil {
 		return err
 	}
 	for _, q := range []string{
 		`CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY AUTOINCREMENT,character_id INTEGER NOT NULL,space INTEGER NOT NULL,slot INTEGER NOT NULL,template INTEGER NOT NULL,durability INTEGER NOT NULL,origin TEXT NOT NULL UNIQUE,UNIQUE(character_id,space,slot))`,
 		creatureSchema,
-		avatarLookCleanup,
 		`CREATE TABLE IF NOT EXISTS item_random_options(item_id INTEGER PRIMARY KEY,option_count INTEGER NOT NULL,type0 INTEGER NOT NULL,type1 INTEGER NOT NULL,type2 INTEGER NOT NULL,value10 INTEGER NOT NULL,value11 INTEGER NOT NULL,value12 INTEGER NOT NULL,value20 INTEGER NOT NULL,value21 INTEGER NOT NULL,value22 INTEGER NOT NULL,source TEXT NOT NULL)`,
 		`CREATE TABLE IF NOT EXISTS experience(character_id INTEGER PRIMARY KEY,total INTEGER NOT NULL DEFAULT 0)`,
 		`CREATE TABLE IF NOT EXISTS gameplay_events(event_key TEXT PRIMARY KEY,character_id INTEGER NOT NULL,experience_delta INTEGER NOT NULL)`} {
@@ -93,7 +98,14 @@ func (s *Store) SaveTutorialRoom(ctx context.Context, role int64, source string,
 	return e
 }
 func (s *Store) Items(ctx context.Context, role int64) ([]Item, error) {
-	return inventoryItems(ctx, s.db, role)
+	items, err := inventoryItems(ctx, s.db, role)
+	if err == nil {
+		err = s.OverlayAccountVaultStacks(ctx, role, items)
+		if err == nil {
+			err = s.overlayAvatarDyes567(ctx, role, items)
+		}
+	}
+	return items, err
 }
 
 func inventoryItems(ctx context.Context, q interface {
@@ -102,14 +114,11 @@ func inventoryItems(ctx context.Context, q interface {
 	rows, e := q.QueryContext(ctx, `SELECT i.id,i.space,i.slot,i.template,i.durability,0,
 		coalesce(r.option_count,0),coalesce(r.type0,0),coalesce(r.type1,0),coalesce(r.type2,0),
 		coalesce(r.value10,0),coalesce(r.value11,0),coalesce(r.value12,0),coalesce(r.value20,0),coalesce(r.value21,0),coalesce(r.value22,0),
-		g.state,coalesce(c.creature_key,0),coalesce(c.satiety,0),coalesce(c.experience,0),coalesce(c.level,0),coalesce(c.name,''),
-		coalesce(look.id,0),coalesce(look.template,0),coalesce(look.slot,0)
+		g.state,coalesce(c.creature_key,0),coalesce(c.satiety,0),coalesce(c.experience,0),coalesce(c.level,0),coalesce(c.name,''),i.origin LIKE 'csharp-migration:%'
 		FROM items i LEFT JOIN item_random_options r ON r.item_id=i.id LEFT JOIN item_growth g ON g.item_id=i.id AND g.character_id=i.character_id
 		LEFT JOIN item_creature c ON c.item_id=i.id
-		LEFT JOIN avatar_looks a ON a.clone_id=i.id AND i.space=3 AND i.slot BETWEEN 0 AND 11
-		LEFT JOIN items look ON look.id=a.look_id AND look.space=1 AND look.character_id=i.character_id
-		WHERE i.character_id=?
-		UNION ALL SELECT 0,0,slot,template,0,quantity,0,0,0,0,0,0,0,0,0,0,NULL,0,0,0,0,'',0,0,0 FROM carried_stacks_cn WHERE character_id=? ORDER BY 2,3`, role, role)
+		WHERE i.character_id=? AND (i.space NOT IN (12,100) OR (i.character_id<0 AND i.space=12))
+		UNION ALL SELECT 0,0,slot,template,0,quantity,0,0,0,0,0,0,0,0,0,0,NULL,0,0,0,0,'',0 FROM stackable_items WHERE character_id=? ORDER BY 2,3`, role, role)
 	if e != nil {
 		return nil, e
 	}
@@ -120,8 +129,7 @@ func inventoryItems(ctx context.Context, q interface {
 		var count, t0, t1, t2, a0, a1, a2, b0, b1, b2 uint8
 		var state []byte
 		var pet CreatureState
-		if e = rows.Scan(&i.ID, &i.Space, &i.Slot, &i.Template, &i.Durability, &i.Quantity, &count, &t0, &t1, &t2, &a0, &a1, &a2, &b0, &b1, &b2, &state, &pet.Key, &pet.Satiety, &pet.Experience, &pet.Level, &pet.Name,
-			&i.AvatarLook.ID, &i.AvatarLook.Template, &i.AvatarLook.Slot); e != nil {
+		if e = rows.Scan(&i.ID, &i.Space, &i.Slot, &i.Template, &i.Durability, &i.Quantity, &count, &t0, &t1, &t2, &a0, &a1, &a2, &b0, &b1, &b2, &state, &pet.Key, &pet.Satiety, &pet.Experience, &pet.Level, &pet.Name, &i.LegacyImported); e != nil {
 			return nil, e
 		}
 		if pet.Key != 0 {
@@ -138,7 +146,16 @@ func inventoryItems(ctx context.Context, q interface {
 		i.RandomOptionValue2 = [3]byte{byte(b0), byte(b1), byte(b2)}
 		out = append(out, i)
 	}
-	return out, rows.Err()
+	if e = rows.Err(); e != nil {
+		return nil, e
+	}
+	if e = rows.Close(); e != nil {
+		return nil, e
+	}
+	if e = attachMigratedAvatarLooks(ctx, q, role, out); e != nil {
+		return nil, e
+	}
+	return out, nil
 }
 func (s *Store) Collect(ctx context.Context, role int64, origin string, template uint32, durability uint16) (Item, error) {
 	var i Item
@@ -290,6 +307,14 @@ func (s *Store) swapEquipmentSlots(ctx context.Context, role int64, fromSpace by
 		return out, e
 	}
 	source.Space, source.Slot = toSpace, toSlot
+	if e = unsealWornSole567(ctx, tx, role, source); e != nil {
+		return out, e
+	}
+	if destinationHad {
+		if e = unsealWornSole567(ctx, tx, role, destination); e != nil {
+			return out, e
+		}
+	}
 	out = EquipmentSwapResult{SourceMoved: source, DestinationMoved: destination, DestinationHad: destinationHad}
 	if len(previews) != 0 {
 		items, err := inventoryItems(ctx, tx, role)

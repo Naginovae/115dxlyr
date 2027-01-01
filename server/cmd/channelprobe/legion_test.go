@@ -121,8 +121,7 @@ func TestLegionSoloRoutes(t *testing.T) {
 					if !scene.Loaded || scene.Dungeon.ID != 100005112 || scene.Room.ID != 100016816 {
 						return false
 					}
-					scene.RaidRoomCleared = true
-					return true
+					return !scene.RaidRoomCleared
 				},
 				enter: func(r catalog.LegionSolo, d catalog.Dungeon, first bool) ([]gamewire.RaidPacket, error) {
 					if first {
@@ -218,14 +217,20 @@ func TestLegionSoloRoutes(t *testing.T) {
 					if !l.awaitingApocalypseGate() || l.view.Role == 0 {
 						t.Fatal("not waiting at the first Apocalypse gate")
 					}
-					for _, skip := range []int{1, 3, 4, 5} {
+					invalid := []int{1}
+					if difficulty == 1 {
+						invalid = append(invalid, 5)
+					}
+					for _, skip := range invalid {
 						if _, err := l.handle(now, all, role, town, 2062, legionReq(48, int32(l.view.Stages[skip].Dungeon), 0), ops); err == nil || !l.awaitingApocalypseGate() || len(entered) != 2 || settled != 0 {
 							t.Fatalf("permitted unverified gate %d", skip)
 						}
 					}
-					if difficulty == 1 {
-						now = l.readyAt
-						send(0, nil)
+					// An elapsed timer may not silently choose the next room.
+					now = now.Add(6 * time.Second)
+					send(0, nil)
+					if !l.awaitingApocalypseGate() || len(entered) != 2 {
+						t.Fatal("auto-picked an Apocalypse gate")
 					}
 				} else if l.view.Phase != phase {
 					t.Fatalf("did not advance to %d", phase)
@@ -313,13 +318,7 @@ func TestLegionSoloRoutes(t *testing.T) {
 						}
 					}
 					cross := legionReq(48, int32(l.view.Stages[phase].Dungeon), 0)
-					if gate && difficulty == 1 {
-						// Timed move already installed this scene. The crossing
-						// replay should acknowledge without entering again.
-						room = nil
-					} else {
-						room = send(2062, cross)
-					}
+					room = send(2062, cross)
 					ack := send(2062, cross)
 					if ack[len(ack)-1].ID != 2062 || l.view.Phase != phase || len(entered) != int(phase+1) {
 						t.Fatal("failed gate or replay")
@@ -327,7 +326,7 @@ func TestLegionSoloRoutes(t *testing.T) {
 				} else {
 					room = send(2045, req)
 				}
-				if !(gate && difficulty == 1) && (len(room) < 7 || room[2].ID != 27 || room[2].Body[0] != 1 || room[3].ID != start[1].ID || room[4].ID != 28 || room[5].ID != 29) {
+				if len(room) < 7 || room[2].ID != 27 || room[2].Body[0] != 1 || room[3].ID != start[1].ID || room[4].ID != 28 || room[5].ID != 29 {
 					t.Fatalf("wrong entry sequence for phase %d", phase)
 				}
 				send(2045, req)
@@ -351,9 +350,30 @@ func TestLegionSoloRoutes(t *testing.T) {
 						t.Fatal("accepted role before navigation room loaded")
 					}
 					scene.Loaded = true
+					state := send(2356, legionReq(16, 1, 107))
+					if l.view.Role != 1 || l.view.Phase != 0 || scene.RaidRoomCleared || len(state) != 2 || state[0].ID != 2864 || state[1].ID != 2356 {
+						t.Fatal("role selection prematurely completed navigation room")
+					}
 					send(2356, legionReq(16, 1, 107))
-					if l.view.Role != 1 || l.view.Phase != 1 || !scene.RaidRoomCleared {
-						t.Fatal("role did not open prologue gate")
+					if _, e := l.handle(now, all, role, town, 2062, legionReq(48, 100004995, 0), ops); e == nil {
+						t.Fatal("crossed before native navigation actor cleared")
+					}
+					// The roleselect actor (not the player's role selection ACK)
+					// reports a genuine C39, which opens the actual exit.
+					death := make([]byte, 64)
+					binary.LittleEndian.PutUint16(death, 4096)
+					binary.LittleEndian.PutUint16(death[4:], uint16(role.ID))
+					if _, e := scene.Handle(39, death); e != nil || !scene.RaidRoomCleared {
+						t.Fatal("navigation actor death did not open exit", e)
+					}
+					send(39, nil)
+					if l.view.Phase != 1 || l.step != legionReady || !l.readyAt.IsZero() || len(entered) != 1 {
+						t.Fatal("navigation room auto-crossed")
+					}
+					now = now.Add(10 * time.Second)
+					send(0, nil)
+					if len(entered) != 1 {
+						t.Fatal("timer crossed navigation room")
 					}
 					continue
 				}
@@ -439,7 +459,11 @@ func TestLegionSoloRoutes(t *testing.T) {
 				now = now.Add(2 * time.Second)
 				rewards := send(39, nil)
 				if content == 107 && phase == 1 && difficulty > 0 {
-					if len(rewards) != 2 || rewards[0].ID != 2864 || rewards[1].ID != 2864 || !slices.Equal(rewards[1].Body[125:129], []byte{1, 0, 0, 0}) || rewards[0].Body[9] != 3 || rewards[1].Body[9] != 0 {
+					wantBoard := []byte{1, 1, 1, 0}
+					if difficulty == 2 {
+						wantBoard[3] = 1
+					}
+					if len(rewards) != 2 || rewards[0].ID != 2864 || rewards[1].ID != 2864 || !slices.Equal(rewards[1].Body[125:129], wantBoard) || rewards[0].Body[9] != 3 || rewards[1].Body[9] != 0 {
 						t.Fatal("invalid Apocalypse gate projection")
 					}
 				}

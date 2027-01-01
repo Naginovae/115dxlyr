@@ -8,25 +8,25 @@ import (
 
 // The six cells in accountcargo.etc describe the target tier, not the current
 // tier. A positive final field is a shop commodity, not a bag template.
-type AccountVaultTier struct {
+type CNVaultTier struct {
 	Template                                    uint32
 	Slots                                       uint16
 	GoldLimit, Material, Count, Cost, Commodity uint32
 }
 
-type AccountVaultRules struct {
+type CNVaultRules struct {
 	Minimum byte
-	Tiers   []AccountVaultTier
+	Tiers   []CNVaultTier
 }
 
-func ImportAccountVault(a *pvf.Archive, shop CeraShop) (AccountVaultRules, error) {
+func ImportCNVault(a *pvf.Archive, shop CeraShop) (CNVaultRules, error) {
 	s, e := ReadScript(a, "etc/accountcargo.etc")
 	if e != nil {
-		return AccountVaultRules{}, e
+		return CNVaultRules{}, e
 	}
 	rules, e := parseAccountVault(s)
 	if e != nil {
-		return AccountVaultRules{}, e
+		return CNVaultRules{}, e
 	}
 	for i, t := range rules.Tiers {
 		if t.Commodity == 0 {
@@ -39,8 +39,8 @@ func ImportAccountVault(a *pvf.Archive, shop CeraShop) (AccountVaultRules, error
 	return rules, nil
 }
 
-func parseAccountVault(s Script) (AccountVaultRules, error) {
-	var out AccountVaultRules
+func parseAccountVault(s Script) (CNVaultRules, error) {
+	var out CNVaultRules
 	min, rows := section(s.Cells, "[required level]"), section(s.Cells, "[upgrade info]")
 	if len(min) != 1 || min[0].Type != 0 || min[0].Value < 1 || min[0].Value > 255 || len(rows) == 0 || len(rows)%6 != 0 {
 		return out, fmt.Errorf("invalid account vault rules")
@@ -52,14 +52,14 @@ func parseAccountVault(s Script) (AccountVaultRules, error) {
 		var v [6]int32
 		for i, t := range rows[:6] {
 			if t.Type != 0 {
-				return AccountVaultRules{}, fmt.Errorf("invalid account vault cell")
+				return CNVaultRules{}, fmt.Errorf("invalid account vault cell")
 			}
 			v[i] = t.Value
 		}
 		if v[0] <= last || v[0] > 32767 || v[1] <= 0 || v[2] < -1 || v[3] < 0 || v[4] < 0 || v[5] < -1 || (v[2] > 0) != (v[3] > 0) || (v[5] > 0) == (v[4] > 0 || v[3] > 0) || seen[uint32(v[5])] {
-			return AccountVaultRules{}, fmt.Errorf("invalid account vault tier %d", v[0])
+			return CNVaultRules{}, fmt.Errorf("invalid account vault tier %d", v[0])
 		}
-		t := AccountVaultTier{Slots: uint16(v[0]), GoldLimit: uint32(v[1]), Material: uint32(max(v[2], 0)), Count: uint32(v[3]), Cost: uint32(v[4]), Commodity: uint32(max(v[5], 0))}
+		t := CNVaultTier{Slots: uint16(v[0]), GoldLimit: uint32(v[1]), Material: uint32(max(v[2], 0)), Count: uint32(v[3]), Cost: uint32(v[4]), Commodity: uint32(max(v[5], 0))}
 		if t.Commodity > 0 {
 			seen[t.Commodity] = true
 		}

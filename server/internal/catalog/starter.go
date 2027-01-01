@@ -22,15 +22,16 @@ type Skill struct {
 	Condition int32  `json:"condition"`
 }
 type Profession struct {
-	skillRules567    bool                 // runtime overlay only, never persisted with the source
-	ID               byte                 `json:"id"`
-	Job              string               `json:"job"`
-	Source           Script               `json:"source"`
-	Attributes       map[string]float32   `json:"attributes"`
-	Skills           []Skill              `json:"skills"`
-	EquipmentColumns map[string][6]uint32 `json:"equipment_columns"`
-	SkillDefinitions map[uint16]Script    `json:"skill_definitions,omitempty"`
-	Branches         []InitialBranch      `json:"initial_branches"`
+	skillRules567           bool // runtime overlay only
+	skillCommandDefaults567 map[uint16][]byte
+	ID                      byte                 `json:"id"`
+	Job                     string               `json:"job"`
+	Source                  Script               `json:"source"`
+	Attributes              map[string]float32   `json:"attributes"`
+	Skills                  []Skill              `json:"skills"`
+	EquipmentColumns        map[string][6]uint32 `json:"equipment_columns"`
+	SkillDefinitions        map[uint16]Script    `json:"skill_definitions,omitempty"`
+	Branches                []InitialBranch      `json:"initial_branches"`
 }
 type InitialBranch struct {
 	Index     byte              `json:"index"`

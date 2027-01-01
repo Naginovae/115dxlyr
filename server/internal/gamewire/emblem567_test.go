@@ -176,3 +176,45 @@ func TestEmblem567ObservedProfiles(t *testing.T) {
 		}
 	}
 }
+
+func TestActorSymbols567PreserveStarSocketRows(t *testing.T) {
+	b, e := UserInfoBasic565WithEquipment(3, "test", 11, 0x31, 115, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var board characters.EmblemBoard567
+	board[0][0] = 123456
+	board[4][5] = 987654
+	board[6][1] = 111
+	b, e = WithActorEmblems567(b, board)
+	if e != nil {
+		t.Fatal(e)
+	}
+	at, e := ActorEmblemOffset567(b)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var symbols [15]byte
+	for i := 0; i < 5; i++ {
+		symbols[i*3] = byte(i)
+		symbols[i*3+1] = 3
+		symbols[i*3+2] = 1
+	}
+	out, e := WithActorSymbols567(b, symbols)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for i := range b {
+		if i >= at && i < at+100 && (i-at)%20 < 3 {
+			continue
+		}
+		if out[i] != b[i] {
+			t.Fatal("unrelated actor bytes changed", i)
+		}
+	}
+	for i := 0; i < 5; i++ {
+		if out[at+20*i+1] != 3 || out[at+20*i+2] != 1 {
+			t.Fatal("not max grade", i)
+		}
+	}
+}

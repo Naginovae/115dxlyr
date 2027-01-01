@@ -3,7 +3,9 @@ package characters
 import (
 	"context"
 	"database/sql"
+	"encoding/binary"
 	"fmt"
+	"time"
 )
 
 // CN115 keeps pets in their own inventory. The two ranges are disjoint,
@@ -154,6 +156,9 @@ func IsCreatureKind(kind string) bool {
 }
 
 func SupportedCreature(template uint32, kind string) bool {
+	if petEnabled567 && kind == "[creature]" && PetEgg567(template) {
+		return true
+	}
 	def, ok := creatureTemplates[template]
 	return ok && def.kind == kind
 }
@@ -219,6 +224,14 @@ func grantCreatureTx(ctx context.Context, tx *sql.Tx, role int64, template uint3
 	if kind == "[creature]" {
 		id, err := res.LastInsertId()
 		if err != nil {
+			return err
+		}
+		if petEnabled567 && PetEgg567(template) {
+			raw := make([]byte, 212)
+			binary.LittleEndian.PutUint16(raw, uint16(slot))
+			binary.LittleEndian.PutUint32(raw[2:], template)
+			binary.LittleEndian.PutUint16(raw[11:], durability)
+			_, err = tx.ExecContext(ctx, "INSERT INTO item_growth VALUES(?,?,?,?)", id, role, raw, time.Now().UTC().Format(time.RFC3339Nano))
 			return err
 		}
 		_, err = tx.ExecContext(ctx, "INSERT INTO item_creature(item_id,name) VALUES(?,?)", id, creatureTemplates[template].name)

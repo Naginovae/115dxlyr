@@ -1,0 +1,3 @@
+# Endkeeper of Order (100005014) return-to-town resource fix
+
+Use the existing local 56.7.15 client data writer library from the user's self-repair source. Build with `dotnet build -p:PvfLibPath=<path-to-DNF115CN.Pvf.dll>`, then run with the matching client directory and a NEW output file. This removes only the exact `[disable exit] 2` token pair from the specified dungeon; remaining tokens, untouched chunk neighbors, hash index and page-key count are validated. It never modifies the original client. Back up and replace the client Script.pvf only after the game is closed and the candidate passes verification. No changes to DNF.exe, sk.dat or character saves are needed.

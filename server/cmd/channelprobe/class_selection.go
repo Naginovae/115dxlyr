@@ -12,6 +12,7 @@ import (
 type classSelector struct {
 	tickets               *catalog.UpgradeTicketCatalog
 	kind                  string
+	directWeapon          bool
 	width, total, visited int
 	tier                  int32
 	emblems               map[[2]int32][]int32
@@ -29,6 +30,32 @@ func classSelectorFor(s catalog.Script, tickets *catalog.UpgradeTicketCatalog) *
 			return &classSelector{tickets: tickets, kind: "[avatar emblem]"}
 		}
 	}
+	// Earlier soul weapon boxes use a direct sixteen-by-five grid, without
+	// recommendation blocks. Detect the exact authored grid shape and automatic
+	// class selection flag; every cell is still validated by category().
+	shape, auto := catalog.SectionTokens(s, "[booster category num]"), catalog.SectionTokens(s, "[default select auto job and growType]")
+	if len(shape) == 3 && shape[0].Type == 0 && shape[0].Value == 2 && shape[1].Type == 0 && shape[1].Value == 16 && shape[2].Type == 0 && shape[2].Value == 5 && len(auto) == 1 && auto[0].Type == 0 && auto[0].Value == 1 {
+		nonempty := false
+		valid := true
+		for i, t := range s.Cells {
+			if t.Type == 3 && t.Text == "[booster select category]" {
+				if i+3 >= len(s.Cells) || s.Cells[i+3].Type != 3 {
+					valid = false
+					break
+				}
+				switch s.Cells[i+3].Text {
+				case "[equipment]":
+					nonempty = true
+				case "[/booster select category]":
+				default:
+					valid = false
+				}
+			}
+		}
+		if valid && nonempty {
+			return &classSelector{tickets: tickets, kind: "[weapon]", directWeapon: true}
+		}
+	}
 	return nil
 }
 
@@ -36,7 +63,9 @@ func (c *classSelector) field(key string, v []pvf.Token, seen map[string]bool) (
 	valid := false
 	switch key {
 	case "[booster category num]":
-		if len(v) == 3 && v[0].Type == 0 && v[0].Value == 2 && v[1].Type == 0 && v[1].Value == 18 && v[2].Type == 0 && v[2].Value == 5 {
+		if c.directWeapon && len(v) == 3 && v[0].Type == 0 && v[0].Value == 2 && v[1].Type == 0 && v[1].Value == 16 && v[2].Type == 0 && v[2].Value == 5 {
+			c.width, c.total, valid = 5, 80, true
+		} else if !c.directWeapon && len(v) == 3 && v[0].Type == 0 && v[0].Value == 2 && v[1].Type == 0 && v[1].Value == 18 && v[2].Type == 0 && v[2].Value == 5 {
 			c.width, c.total, valid = 5, 90, true
 		} else if c.kind == "[avatar emblem]" && len(v) == 1 && v[0].Type == 0 && v[0].Value == 0 {
 			c.width, c.total, valid = 1, 1, true
@@ -85,6 +114,21 @@ func (c *classSelector) category(t []pvf.Token) (catalog.BoxChoice, int, error) 
 	g.Category, g.Subcategory = byte(t[1].Value), byte(t[2].Value)
 	if t[3].Text == "[/booster select category]" {
 		return g, 4, nil
+	}
+	if c.directWeapon {
+		if t[3].Text != "[equipment]" {
+			return g, 0, fmt.Errorf("unexpected direct soul weapon group")
+		}
+		group, n, err := selectionRowsAt(t, 3)
+		if err != nil {
+			return g, 0, err
+		}
+		for _, row := range group.Rows {
+			if row[1] != 1 {
+				return g, 0, fmt.Errorf("invalid direct weapon quantity")
+			}
+		}
+		return group, n, nil
 	}
 	if c.kind == "[weapon]" {
 		// [recommend] is a display hint. Its IDs must belong to the

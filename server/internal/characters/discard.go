@@ -43,7 +43,9 @@ func DecodeDiscardRequest(b []byte) (DiscardRequest, error) {
 // DecodeItemRemoval reads one entry in the CN C18 envelope. The observed
 // combat frames have a 01 just outside the length prefix, followed by zeros.
 // Do not relax padding checks for manual discards or accept partial batches.
-func DecodeItemRemoval(b []byte) (DiscardRequest, error) {
+func DecodeItemRemoval(b []byte) (DiscardRequest, error)          { return decodeItemRemoval(b, false) }
+func DecodeCubeContractMaterial(b []byte) (DiscardRequest, error) { return decodeItemRemoval(b, true) }
+func decodeItemRemoval(b []byte, cube bool) (DiscardRequest, error) {
 	var r DiscardRequest
 	if len(b) != 32 || binary.LittleEndian.Uint32(b) > 28 {
 		return r, fmt.Errorf("invalid item removal extent")
@@ -90,7 +92,7 @@ func DecodeItemRemoval(b []byte) (DiscardRequest, error) {
 				seen |= 1 << index
 				values[index] = value
 			}
-			if seen != 15 || (values[0] != 1 && values[0] != 2) || values[1] > 32767 || values[2] == 0 || values[3] == 0 {
+			if seen != 15 || (!cube && values[0] != 1 && values[0] != 2 || cube && values[0] != 3 && values[0] != 5) || values[1] > 32767 || values[2] == 0 || values[3] == 0 {
 				return r, fmt.Errorf("unsupported item removal entry")
 			}
 			r.Reason, r.Slot, r.Template, r.Count = byte(values[0]), uint16(values[1]), values[2], values[3]
@@ -104,7 +106,7 @@ func DecodeItemRemoval(b []byte) (DiscardRequest, error) {
 	if fields != 7 {
 		return r, fmt.Errorf("incomplete item removal")
 	}
-	if r.Reason == 2 && len(tail) > 0 && tail[0] == 1 {
+	if (r.Reason == 2 || cube) && len(tail) > 0 && tail[0] == 1 {
 		tail = tail[1:]
 	}
 	for _, v := range tail {

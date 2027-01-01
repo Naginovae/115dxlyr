@@ -25,7 +25,18 @@ func withEmblems567(store *characters.Store, body []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	return gamewire.WithActorEmblems567(body, board)
+	body, err = gamewire.WithActorEmblems567(body, board)
+	if err != nil || symbolFameByRole567 == nil {
+		return body, err
+	}
+	symbols, found, err := store.Symbols567(context.Background(), int64(owner))
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		return gamewire.WithActorSymbols567(body, symbols.Symbols)
+	}
+	return body, nil
 }
 
 type emblemReceipt567 struct {
@@ -73,6 +84,15 @@ func (s *emblemSession567) handleEmblem567(store *characters.Store, role charact
 	if err == nil {
 		replay, err = s.apply(store, role.ID, tickets, r, seq)
 	}
+	if err == nil && additionalAccountFame567 != nil {
+		missing, e := additionalAccountFame567.refreshStar(role.ID)
+		if e != nil {
+			event(map[string]any{"kind": "star_fame_refresh_error", "role": role.ID, "error": e.Error()})
+		}
+		if len(missing) > 0 {
+			event(map[string]any{"kind": "star_fame_unresolved", "role": role.ID, "templates": missing})
+		}
+	}
 	log := map[string]any{"kind": "emblem567_applied", "role": role.ID, "sequence": seq, "group": r.Group, "slot": r.Slot, "bag_slot": r.BagSlot, "item": r.Template, "previous": r.Previous, "replayed": replay}
 	if err != nil {
 		log["kind"] = "emblem567_rejected"
@@ -91,7 +111,7 @@ func (s *emblemSession567) handleEmblem567(store *characters.Store, role charact
 			} else {
 				event(map[string]any{"kind": "emblem567_bag_error", "role": role.ID, "error": goldErr.Error()})
 			}
-			basic, basicErr := gamewire.UserInfoBasic565WithEquipment(uint16(role.ID), role.Name, role.Profession, role.PackedGrowth(), role.Level, items)
+			basic, basicErr := gamewire.UserInfoBasic565WithEquipment(uint16(role.ID), role.Name, role.Profession, role.PackedGrowth(), role.Level, validatedMigratedLooks(items))
 			if basicErr == nil {
 				if send(0, 2, basic) != nil || !refresh("emblem567", items, role.ID, true) {
 					return false

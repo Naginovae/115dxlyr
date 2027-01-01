@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"encoding/binary"
 	"errors"
@@ -30,7 +31,62 @@ func storedOathEntry567(store *characters.Store, season catalog.OathSeason567, l
 	return gamewire.OathProgressEntry567(season, level, state), nil
 }
 
-func useOathXP507(store *characters.Store, role characters.Role, season catalog.OathSeason567, tickets *catalog.UpgradeTicketCatalog, p []byte, inTown bool) ([]gamewire.RaidPacket, error) {
+// A channel processes requests serially. Remember successful commits before
+// emitting packets, even when the stack vanished. Bound the replay window so
+// a long-lived channel's 16-bit sequence cannot permanently block future use.
+type oathXPReplayKey567 struct {
+	role     int64
+	sequence uint16
+}
+type oathXPReplayReceipt567 struct {
+	request []byte
+	at      time.Time
+}
+type oathXPReplay567 struct {
+	receipts map[oathXPReplayKey567]oathXPReplayReceipt567
+}
+
+func (r *oathXPReplay567) handle(store *characters.Store, role characters.Role, season catalog.OathSeason567, tickets *catalog.UpgradeTicketCatalog, p []byte, inTown bool, sequence uint16) ([]gamewire.RaidPacket, error) {
+	now := time.Now()
+	key := oathXPReplayKey567{role.ID, sequence}
+	for k, v := range r.receipts {
+		if now.Sub(v.at) > time.Minute {
+			delete(r.receipts, k)
+		}
+	}
+	if receipt, ok := r.receipts[key]; ok {
+		if !bytes.Equal(receipt.request, p) {
+			return nil, errors.New("重复序号的经验道具请求不一致。")
+		}
+		if !inTown {
+			return nil, errors.New("只能在城镇使用誓约经验道具。")
+		}
+		state, err := store.OathProgress567(context.Background(), now)
+		if err != nil {
+			return nil, err
+		}
+		return oathXPResponse567(store, role, season, p, state)
+	}
+	return useOathXP507(store, role, season, tickets, p, inTown, func() {
+		if r.receipts == nil {
+			r.receipts = make(map[oathXPReplayKey567]oathXPReplayReceipt567)
+		}
+		if len(r.receipts) >= 128 {
+			var oldestKey oathXPReplayKey567
+			var oldest time.Time
+			for k, v := range r.receipts {
+				if oldest.IsZero() || v.at.Before(oldest) {
+					oldest = v.at
+					oldestKey = k
+				}
+			}
+			delete(r.receipts, oldestKey)
+		}
+		r.receipts[key] = oathXPReplayReceipt567{append([]byte(nil), p...), now}
+	})
+}
+
+func useOathXP507(store *characters.Store, role characters.Role, season catalog.OathSeason567, tickets *catalog.UpgradeTicketCatalog, p []byte, inTown bool, committed ...func()) ([]gamewire.RaidPacket, error) {
 	if !inTown {
 		return nil, errors.New("请在赛丽亚房间或城镇使用迷雾誓约经验道具。")
 	}
@@ -62,22 +118,30 @@ func useOathXP507(store *characters.Store, role characters.Role, season catalog.
 	if index < 0 {
 		return nil, errors.New("未找到迷雾誓约经验道具。")
 	}
-	item, ok := tickets.StackableDef(items[index].Template)
-	if !ok {
-		return nil, errors.New("缺少迷雾誓约经验道具配置。")
+	item := catalog.Item{ID: items[index].Template, Stackable: true, Kind: "[etc]"}
+	if season.ExperienceRule(item.ID, role.Level).XP == 0 {
+		return nil, errors.New("该道具不支持誓约经验增加。")
+	}
+	state, _, err := store.UseOathXP567(ctx, role.ID, slot, item, season, time.Now())
+	if err != nil {
+		return nil, err
+	}
+	for _, callback := range committed {
+		callback()
+	}
+	return oathXPResponse567(store, role, season, p, state)
+}
+
+func oathXPResponse567(store *characters.Store, role characters.Role, season catalog.OathSeason567, p []byte, state characters.OathProgress567) ([]gamewire.RaidPacket, error) {
+	additionalAccountFame567.setXP(state.XP)
+	ctx := context.Background()
+	items, err := store.Items(ctx, role.ID)
+	if err != nil {
+		return nil, err
 	}
 	gold, err := store.Gold(ctx, role.ID)
 	if err != nil {
 		return nil, err
-	}
-	state, left, err := store.UseOathXP567(ctx, role.ID, slot, item, season, time.Now())
-	if err != nil {
-		return nil, err
-	}
-	if left.Quantity == 0 {
-		items = append(items[:index], items[index+1:]...)
-	} else {
-		items[index].Quantity = left.Quantity
 	}
 	reply := make([]byte, 16)
 	reply[0], reply[8] = 1, 1
@@ -85,4 +149,23 @@ func useOathXP507(store *characters.Store, role characters.Role, season catalog.
 	copy(reply[4:8], p[7:11])
 	out := []gamewire.RaidPacket{{Kind: 1, ID: 507, Body: reply}, {Kind: 0, ID: 13, Body: gamewire.MainInventorySnapshot(items, gold)}}
 	return append(out, gamewire.OathProgressEntry567(season, role.Level, state)...), nil
+}
+
+// Ordinary group modes are the season slots used by the old server. Modes
+// without an established season slot are deliberately left to their PVF audit.
+func oathRaidDifficulty567(mode string) (byte, bool) {
+	switch mode {
+	case "normal", "solo":
+		return 0, true
+	case "expert", "hard":
+		return 1, true
+	case "single", "master":
+		return 2, true
+	case "king", "match":
+		return 3, true
+	case "heroes":
+		return 4, true
+	default:
+		return 0, false
+	}
 }

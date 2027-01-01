@@ -54,6 +54,20 @@ func mailboxCNPackets(ctx context.Context, store *characters.Store, role charact
 		if err != nil {
 			return []entryPacket{{"mail_cn_invalid_claim", 1, id, gamewire.CNMailFailure(19)}}, nil
 		}
+		before, e := store.PendingCNMail(ctx, role.ID, permanentItems)
+		if e != nil {
+			return nil, e
+		}
+		avatarClaim := false
+		for _, m := range before {
+			if m.Attachment.IsAvatarAttachment() {
+				for _, id := range ids {
+					if m.ID == id {
+						avatarClaim = true
+					}
+				}
+			}
+		}
 		if err = store.ClaimCNMail(ctx, role.ID, ids, permanentItems); err != nil {
 			var code uint16
 			switch {
@@ -78,12 +92,26 @@ func mailboxCNPackets(ctx context.Context, store *characters.Store, role charact
 		if err != nil {
 			return nil, err
 		}
-		return []entryPacket{
-			inventory,
-			{"mail_cn_claimed", 1, id, gamewire.CNMailClaim(ids)},
-			{"mail_cn_removed", 0, 98, gamewire.CNMailRemove(ids)},
-			cnMailAlarm(len(remaining)),
-		}, nil
+		packets := []entryPacket{inventory}
+		if avatarClaim {
+			items, e := store.Items(ctx, role.ID)
+			if e != nil {
+				return nil, e
+			}
+			packets = append(packets, migratedAvatarPackets(items)...)
+		}
+		if store.OddInventoryEnabled() {
+			items, e := store.Items(ctx, role.ID)
+			if e != nil {
+				return nil, e
+			}
+			p, e := oddInventoryPacket567(items)
+			if e != nil {
+				return nil, e
+			}
+			packets = append(packets, p)
+		}
+		return append(packets, entryPacket{"mail_cn_claimed", 1, id, gamewire.CNMailClaim(ids)}, entryPacket{"mail_cn_removed", 0, 98, gamewire.CNMailRemove(ids)}, cnMailAlarm(len(remaining))), nil
 	default:
 		return nil, fmt.Errorf("unsupported CN mail operation %d", id)
 	}

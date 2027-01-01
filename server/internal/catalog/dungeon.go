@@ -14,7 +14,8 @@ type Monster struct {
 	Rank     byte
 	Team     uint32
 	// Event spawners have their own map index. Row remains the local entity slot.
-	EventRow uint32 `json:",omitempty"`
+	EventRow  uint32 `json:",omitempty"`
+	HellOrder uint16 `json:",omitempty"` // native legacy hellparty sequence; only arbitrator uses it
 }
 type Room struct {
 	// A nonzero DynamicBoss is a legion kill target. The room's actors
@@ -46,17 +47,20 @@ type AICharacter struct {
 	Source   Script
 }
 type Dungeon struct {
-	ClearMap       uint32 `json:",omitempty"`
-	ID             uint32
-	QuestID        uint16
-	Difficulty     byte `json:"-"` // Current run only. MazeIndex is the route in the source.
-	TrainingRoom   bool `json:"-"` // Set only by ImportTrainingRooms, never by the client practice bit.
-	MazeIndex      byte
-	MazeWeight     uint32             `json:",omitempty"`
-	EntryFatigue   uint16             `json:",omitempty"`
-	MinimumFatigue uint16             `json:",omitempty"`
-	MinimumFame    uint32             `json:",omitempty"`
-	EntryCosts     []DungeonEntryCost `json:",omitempty"`
+	SeaRoomFatigue567 uint16 `json:"-"`
+	seaExits567       map[ConquestWarp]bool
+	seaGround567      *seaGround567
+	ClearMap          uint32 `json:",omitempty"`
+	ID                uint32
+	QuestID           uint16
+	Difficulty        byte `json:"-"` // Current run only. MazeIndex is the route in the source.
+	TrainingRoom      bool `json:"-"` // Set only by ImportTrainingRooms, never by the client practice bit.
+	MazeIndex         byte
+	MazeWeight        uint32             `json:",omitempty"`
+	EntryFatigue      uint16             `json:",omitempty"`
+	MinimumFatigue    uint16             `json:",omitempty"`
+	MinimumFame       uint32             `json:",omitempty"`
+	EntryCosts        []DungeonEntryCost `json:",omitempty"`
 	// The clear threshold is source metadata. Eligibility depends on the
 	// character's recorded progress, which is outside the catalog.
 	FreeEntryClearCount uint32 `json:",omitempty"`

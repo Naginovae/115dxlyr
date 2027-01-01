@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"slices"
+	"strings"
 )
 
 type Packet struct {
@@ -23,7 +24,8 @@ type Session struct {
 	Position characters.Position
 	// Temporary channels have their own entry room. Keep the character's
 	// ordinary town and Seria return anchor intact during the visit.
-	Transient bool
+	Transient        bool
+	nightmareArrival nightmareArrival567
 }
 
 func (s *Session) savePosition(p characters.Position) error {
@@ -117,8 +119,29 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		if e != nil {
 			return nil, e
 		}
+		nightmareArrival := s.consumeNightmareArrival567(r)
 		if r.PreviousTown != next.Town || uint32(r.PreviousArea) != next.Area {
 			return nil, fmt.Errorf("stale origin area")
+		}
+		if r.IsSameAreaArrival567() || nightmareArrival {
+			// Old C# C36 accepted a legal destination after CanEnter.
+			// Here the source/destination are identical, so no portal is
+			// traversed. Still require the exact PVF walkable rectangle.
+			next.X, next.Y = r.X, r.Y
+			// The stage60 client confirms (600,250), 14 pixels above the
+			// authored walkable edge/arrival (600,264). Acknowledge the
+			// already valid server placement, not the invalid client point.
+			if nightmareArrival && origin.X == 600 && origin.Y == 264 && r.X == 600 && r.Y == 250 {
+				next = origin
+			}
+			if e := s.Validate(next); e != nil {
+				return nil, fmt.Errorf("same area arrival: %w", e)
+			}
+			if e := s.savePosition(next); e != nil {
+				return nil, e
+			}
+			s.Position = next
+			return append([]Packet{{"town_change_ack", 1, 36, []byte{1}}}, s.Placement()...), nil
 		}
 		if r.IsCurrentAreaSentinel() {
 			// 565 client run33 sent destination 0xFFFFFFFF/0xFFFFFFFF with
@@ -138,6 +161,21 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 			return append([]Packet{{"town_change_ack", 1, 36, []byte{1}}}, s.Placement()...), nil
 		}
 		src := s.Catalog.Areas[catalog.AreaKey(next.Town, next.Area)]
+		// Do not skip the exact source quest-conditioned Henton gate. The client
+		// unlock animation is refreshed by the successful quest completion.
+		if r.Town == 39 && r.Area == 0 && catalog.EarlyStoryGate567(src) {
+			if s.Store == nil {
+				return nil, fmt.Errorf("missing early story gate state")
+			}
+			qs, err := s.Store.Quests(context.Background(), s.Role.ID, s.Catalog.Source.Checksum)
+			if err != nil {
+				return nil, err
+			}
+			if !slices.ContainsFunc(qs, func(q characters.QuestState) bool { return q.ID == 3156 && q.Status == "completed" }) {
+				return nil, fmt.Errorf("destination requires completed quest 3156")
+			}
+		}
+
 		adjacent := false
 		for _, portal := range src.Portals {
 			if portal.Town == r.Town && portal.Area == r.Area {
@@ -147,6 +185,34 @@ func (s *Session) Handle(id uint16, p []byte) ([]Packet, error) {
 		// Current world-map transport is not a walk-through portal. The captured
 		// request identifies it with flag/tail 5 and retains the exact source
 		// town/area. Destination validity is still checked below from current PVF.
+		if r.Town == 8 && origin.Town != 8 {
+			// The guild menu sends C36 with no world-map tail. Authorize
+			// the captured Seria and ordinary town/dungeon-gate guild menu by live membership instead.
+			if s.Store == nil || s.Transient {
+				return nil, fmt.Errorf("guild hall requires a town guild member")
+			}
+			guild, err := s.Store.GuildProfile(context.Background(), "local-stage1", s.Role.ID)
+			if err != nil {
+				return nil, err
+			}
+			if guild == nil {
+				return nil, fmt.Errorf("guild hall requires guild membership")
+			}
+			dst := s.Catalog.Areas[catalog.AreaKey(r.Town, r.Area)]
+			if (src.SeriaReturnWarp || src.Kind == "[normal]" || src.Kind == "[dungeon gate]") &&
+				r.Area == 0 && r.Flag == 5 && r.Extra == 0 && r.Tail == [2]byte{} &&
+				dst.MapPath == "map/guildagit_2019/guildagit_inside.map" {
+				adjacent = true
+			}
+		}
+		// Captured current client guild hall -> Seria instant-return menu.
+		// Its no-tail shape is the inverse of the authored guild entry, not a
+		// walk-through portal. Keep exact source/destination and native bounds.
+		if origin.Town == 8 && src.Kind == "[normal]" && strings.HasPrefix(src.MapPath, "map/guildagit_2019/") &&
+			r.Town == 38 && r.Area == 1 && r.Flag == 5 && r.Extra == 0 && r.Tail == [2]byte{} && !s.Transient && s.Store != nil &&
+			s.Catalog.Areas[catalog.AreaKey(r.Town, r.Area)].SeriaReturnWarp {
+			adjacent = true
+		}
 		if !adjacent && r.IsTeleportSelection() {
 			adjacent = true
 		}

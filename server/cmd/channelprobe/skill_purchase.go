@@ -113,7 +113,7 @@ func applySkillRequest(op uint16, page byte, request characters.SkillPurchase, s
 				return characters.SkillLayout{}, err
 			}
 		}
-		info, err := gamewire.SkillInfoWithCommands(level, next, points, options, commands)
+		info, err := gamewire.SkillInfoWithCommands(level, next, points, options, p.SkillCommandsWithDefaults(commands))
 		if err != nil {
 			return characters.SkillLayout{}, err
 		}

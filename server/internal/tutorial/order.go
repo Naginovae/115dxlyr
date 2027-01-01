@@ -25,6 +25,24 @@ func (s *Session) PrepareOrder(pool *catalog.OrderLoot, name string) error {
 	if gamewire.OrderBoundaryReward(roll.PrimerGrade, roll.OathGrade, roll.RewardBoostIndex) == nil {
 		return fmt.Errorf("invalid order reward grades")
 	}
+	if s.Dungeon.ID == 100005014 && pool.NativeOmen() {
+		if s.Store == nil || s.Role <= 0 {
+			return fmt.Errorf("missing omen owner")
+		}
+		before, err := s.Store.LoadOrderOmen(context.Background(), s.Role)
+		if err != nil {
+			return err
+		}
+		decision, _, err := pool.PrepareOmen(before, s.dropRandom)
+		if err != nil {
+			return err
+		}
+		if err = s.prepareGroundRewards(roll, name); err != nil {
+			return err
+		}
+		s.orderOmen = &decision
+		return nil
+	}
 	return s.prepareGroundRewards(roll, name)
 }
 
@@ -97,7 +115,9 @@ func (s *Session) orderStateID() uint16 {
 	if s.Dungeon.ID == 100005014 {
 		return 2830
 	}
-	return 3011
+	// 56.7.15 does not support the legacy boundary state/counter/grade trio.
+	// Boundary entry still publishes the supported reward notice N2853.
+	return 0
 }
 
 func (s *Session) orderDeath(entity uint16, empty []byte) ([]Packet, error) {
@@ -108,6 +128,7 @@ func (s *Session) orderDeath(entity uint16, empty []byte) ([]Packet, error) {
 		}
 	}
 	body := empty
+	var omenItems []characters.Item
 	// The origin object may retire before the crack, but only after the
 	// round trip. If the crack arrives first (or alone), keep its usual
 	// payout. Only the ranked crack can clear the dungeon in either order.
@@ -123,7 +144,13 @@ func (s *Session) orderDeath(entity uint16, empty []byte) ([]Packet, error) {
 				return nil, fmt.Errorf("missing solo order owner")
 			}
 			first := max(s.NextDrop, 8192)
-			if err := s.Store.RecordOrderDrops(context.Background(), s.Role, s.Run, first, s.orderItems, s.PrimevalRoad); err != nil {
+			var err error
+			if s.orderOmen != nil {
+				omenItems, err = s.Store.RecordOrderOmenDrops(context.Background(), s.Role, s.Run, first, s.orderItems, s.orderOmen)
+			} else {
+				err = s.Store.RecordOrderDrops(context.Background(), s.Role, s.Run, first, s.orderItems, s.PrimevalRoad)
+			}
+			if err != nil {
 				return nil, err
 			}
 			s.Drops = make(map[uint32]Drop, len(s.orderItems))
@@ -145,7 +172,15 @@ func (s *Session) orderDeath(entity uint16, empty []byte) ([]Packet, error) {
 		}
 		body = gamewire.OrderMonsterDrops(entity, scene)
 	}
-	return []Packet{{"order_death_ack", 1, 39, []byte{1}}, {"order_monster_retired", 0, 38, body}}, nil
+	packets := []Packet{{"order_death_ack", 1, 39, []byte{1}}, {"order_monster_retired", 0, 38, body}}
+	if len(omenItems) > 0 {
+		rows := make([]gamewire.ItemRecord, len(omenItems))
+		for i, item := range omenItems {
+			rows[i] = gamewire.StoredItemRecord(item)
+		}
+		packets = append(packets, Packet{"order_omen_bag", 0, 14, gamewire.ItemList(0, rows, false)})
+	}
+	return packets, nil
 }
 
 // The abyss awards its loot on the ground. Result and card packets are
@@ -222,4 +257,17 @@ func (s *Session) orderSettlement(id uint16, b []byte) ([]Packet, error) {
 		}
 	}
 	return out, nil
+}
+
+func (s *Session) orderAbyssState(cleared bool) []byte {
+	if s.orderOmen != nil {
+		return gamewire.OrderOmenState(s.orderOmen.After.Held, cleared)
+	}
+	return gamewire.OrderAbyssState(cleared)
+}
+func (s *Session) orderAbyssCounter() []byte {
+	if s.orderOmen != nil {
+		return gamewire.OrderOmenCounter(s.orderOmen.After.Held, s.orderOmen.After.Clears)
+	}
+	return gamewire.OrderAbyssCounter()
 }

@@ -32,7 +32,13 @@ func (m CNMail) Supported() bool {
 	if a == (MailAttachment{}) {
 		return m.Gold > 0
 	}
-	if a.Template == 0 || a.Template == 1 || a.Count == 0 || a.Space != 0 || a.Avatar || !a.validGrowth() {
+	if a.Template == 0 || a.Template == 1 || a.Count == 0 || !a.validGrowth() {
+		return false
+	}
+	if a.IsAvatarAttachment() {
+		return a.Count == 1 && !a.hasGrowth()
+	}
+	if a.Space != 0 || a.Avatar {
 		return false
 	}
 	if a.Equipment {
@@ -55,9 +61,10 @@ func pendingCNMail(ctx context.Context, q cnMailReader, role int64, permanent bo
 	if role <= 0 {
 		return nil, ErrCNMailUnavailable
 	}
-	rows, err := q.QueryContext(ctx, `SELECT m.id,m.sender_name,m.created,a.payload
+	rows, err := q.QueryContext(ctx, `SELECT m.id,m.sender_name,m.created,a.payload, CASE WHEN r.disposition='native_raw' THEN r.raw_state ELSE NULL END
 		FROM mail_text_v106 m JOIN mail_assets_v109 a ON a.mail_id=m.id
 		JOIN characters c ON c.id=m.recipient_id
+ LEFT JOIN migration_mail_raw r ON r.mail_id=m.id AND r.character_id=m.recipient_id
 		WHERE m.recipient_id=? AND c.account='local-stage1' AND m.state IN (1,2) AND a.claimed=0
 		ORDER BY m.id`, role)
 	if err != nil {
@@ -70,7 +77,8 @@ func pendingCNMail(ctx context.Context, q cnMailReader, role int64, permanent bo
 		var m CNMail
 		var created int64
 		var raw string
-		if err = rows.Scan(&m.ID, &m.Sender, &created, &raw); err != nil {
+		var migrated []byte
+		if err = rows.Scan(&m.ID, &m.Sender, &created, &raw, &migrated); err != nil {
 			return nil, err
 		}
 		m.Lifetime = cnMailLifetime
@@ -85,6 +93,9 @@ func pendingCNMail(ctx context.Context, q cnMailReader, role int64, permanent bo
 		var assets MailAssets
 		if json.Unmarshal([]byte(raw), &assets) != nil || len(assets.Items) > 1 {
 			continue
+		}
+		if err = attachMigratedMailState(&assets, migrated); err != nil {
+			return nil, err
 		}
 		m.Gold = assets.Gold
 		if len(assets.Items) == 1 {
@@ -157,7 +168,7 @@ func (s *Store) ClaimCNMail(ctx context.Context, role int64, ids []uint64, perma
 		a := m.Attachment
 		if a.Equipment {
 			origin := fmt.Sprintf("mail:%d:%d:0", m.ID, a.Template)
-			err = placeMailedEquipment(ctx, tx, role, a, origin, used)
+			err = s.placeMailedEquipment(ctx, tx, role, a, origin, used)
 		} else {
 			lo, hi, _ := StackableSlotRange(a.Kind)
 			_, err = placeStackable(ctx, tx, role, a.Template, a.Count, a.StackLimit, lo, hi, used)

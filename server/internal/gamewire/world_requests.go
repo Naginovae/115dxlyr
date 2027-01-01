@@ -61,3 +61,12 @@ func (r AreaChange) IsCurrentAreaSentinel() bool {
 func AreaFailure(code uint16, town, area uint32) []byte {
 	return binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint16([]byte{0}, code), town), area)
 }
+
+// IsSameAreaArrival567 recognizes a real C36 automatic NPC navigation
+// report from 56.7.15. Stage51 after quest 10020 sends 40/0 to 40/0,
+// point (1732,203), flag0, empty extra/tail. A same-area report is not a
+// source portal and may never authorize a different area or town.
+func (r AreaChange) IsSameAreaArrival567() bool {
+	return r.Town != 0 && r.Town == r.PreviousTown && r.Area == uint32(r.PreviousArea) &&
+		r.Flag == 0 && r.Extra == 0 && r.Tail == [2]byte{0, 0}
+}

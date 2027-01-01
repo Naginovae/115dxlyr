@@ -183,6 +183,7 @@ func soloMail(items []catalog.RaidReward) ([]characters.MailAttachment, error) {
 }
 
 type soloRun struct {
+	diregieBudget   *tutorial.RaidReviveBudget
 	key             string
 	owner           int64
 	content         uint16

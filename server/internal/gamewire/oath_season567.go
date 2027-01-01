@@ -45,13 +45,19 @@ func OathProgressEntry567(season catalog.OathSeason567, level byte, state charac
 		// Keep the notification/level-up markers zero on a full snapshot.
 		r := weekly[4+28*i:]
 		binary.LittleEndian.PutUint32(r[4:], row.Source)
-		binary.LittleEndian.PutUint32(r[8:], 6) // etc, including event items
+		sourceType := row.SourceType
+		if sourceType == 0 {
+			sourceType = 6
+		}
+		binary.LittleEndian.PutUint32(r[8:], sourceType)
+		r[24] = row.ClientSource
 		binary.LittleEndian.PutUint32(r[12:], row.Count)
 		binary.LittleEndian.PutUint32(r[16:], row.XP)
 	}
 	binary.LittleEndian.PutUint32(weekly[len(weekly)-8:], state.XP)
+	binary.LittleEndian.PutUint32(weekly[len(weekly)-4:], state.Claimed)
 	return []RaidPacket{
-		{Kind: 0, ID: 2852, Body: make([]byte, 8)}, // history count and reserved word
+		{Kind: 0, ID: 2852, Body: OathHistoryBody567(state.History)}, // current native count and rows
 		{Kind: 0, ID: 2798, Body: weekly},
 	}
 }

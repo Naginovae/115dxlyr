@@ -50,8 +50,16 @@ func (s *Store) grantCreatureExperienceTx(ctx context.Context, tx *sql.Tx, role 
 	if !SupportedCreature(template, "[creature]") {
 		return nil
 	}
+	capLevel := len(levels)
+	if petEnabled567 && petCaps567[template] > 0 {
+		capLevel = int(petCaps567[template])
+		maximum = levels[capLevel-1]
+	}
+	if xp >= maximum {
+		return nil
+	}
 	xp += min(uint32(spent), maximum-xp)
-	level := 1 + sort.Search(len(levels)-1, func(i int) bool { return levels[i] > xp })
+	level := 1 + sort.Search(capLevel-1, func(i int) bool { return levels[i] > xp })
 	_, err = tx.ExecContext(ctx, `UPDATE item_creature SET experience=?,level=? WHERE item_id=?`, xp, level, id)
 	return err
 }

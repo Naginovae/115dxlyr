@@ -415,9 +415,9 @@ func ParseChannelAdmissions(enterableRaw, detailsRaw []byte, rooms map[uint32]Ch
 		entries[typ] = entry
 	}
 	for typ, room := range rooms {
-		// The two 2026 conquest channels only declare their admission in
+		// The current Weiyang and two 2026 conquest channels declare admission in
 		// cs_channeldetails. Older source snapshots may omit either one.
-		if typ == 117 || typ == 122 {
+		if typ == 69 || typ == 117 || typ == 122 {
 			if entry, ok := details[typ]; ok && entry.MinimumLevel != nil {
 				entries[typ] = entry
 			}

@@ -83,7 +83,7 @@ func creatureMovePackets(r characters.Role, move characters.BagMove, items []cha
 	if move.FromSpace != 3 && move.ToSpace != 3 {
 		return out, nil
 	}
-	basic, err := gamewire.UserInfoBasic565WithEquipment(uint16(r.ID), r.Name, r.Profession, r.PackedGrowth(), r.Level, items)
+	basic, err := gamewire.UserInfoBasic565WithEquipment(uint16(r.ID), r.Name, r.Profession, r.PackedGrowth(), r.Level, validatedMigratedLooks(items))
 	if err != nil {
 		return nil, err
 	}
@@ -123,8 +123,38 @@ func moveCreatureCN(store *characters.Store, r characters.Role, move characters.
 	if err != nil {
 		return nil, 0, true, err
 	}
-	fame, _ = wornFame567(items, r.Level)
+	fame, _ = wornFameForRole567(r.ID, items, r.Level)
 	r.Fame = fame
 	packets, err = creatureMovePackets(r, move, items, entry, trees, xp)
+	return packets, fame, true, err
+}
+
+// C19 egg-to-attributes transition commits hatch and slot exchange in one
+// transaction; reuse the native movement refresh only after commit.
+func hatchEquipCreature567(store *characters.Store, r characters.Role, m characters.BagMove, entry []byte, trees [2][]gamewire.Skill, key string, body []byte) ([]gamewire.RaidPacket, uint32, bool, error) {
+	if !gamewire.IsEntry565ActorDetail(entry) {
+		return nil, 0, false, fmt.Errorf("pet hatch before role setup")
+	}
+	if def, ok := itemByTemplate(m.FromID); !ok || def.Kind != "[creature]" || def.Stackable || int32(r.Level) < def.MinimumLevel {
+		return nil, 0, false, fmt.Errorf("pet egg not eligible")
+	}
+	if def, ok := itemByTemplate(characters.PetEggOutput567(m.FromID)); !ok || def.Kind != "[creature]" || def.Stackable || int32(r.Level) < def.MinimumLevel {
+		return nil, 0, false, fmt.Errorf("pet output not eligible")
+	}
+	ctx := context.Background()
+	xp, err := store.TotalExperience(ctx, r.ID)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if _, err = store.HatchEquipPet567(ctx, r.ID, m, key, body); err != nil {
+		return nil, 0, false, err
+	}
+	items, err := store.Items(ctx, r.ID)
+	if err != nil {
+		return nil, 0, true, err
+	}
+	fame, _ := wornFameForRole567(r.ID, items, r.Level)
+	r.Fame = fame
+	packets, err := creatureMovePackets(r, m, items, entry, trees, xp)
 	return packets, fame, true, err
 }

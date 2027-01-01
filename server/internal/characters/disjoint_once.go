@@ -59,7 +59,7 @@ func lookupDisjoint(ctx context.Context, q interface {
 
 // DisjointEquipmentOnce reserves the request under the SQLite write lock.
 // Any error rolls back both the receipt and all bag and armory changes.
-func (s *Store) DisjointEquipmentOnce(ctx context.Context, role int64, operationKey string, request []byte, sources []Item, rewards []DisjointGrant, credits []ArmoryCredit) ([]DisjointResult, bool, error) {
+func (s *Store) DisjointEquipmentOnce(ctx context.Context, role int64, operationKey string, request []byte, sources []Item, rewards []DisjointGrant, credits []ArmoryCredit, expert ...ExpertDisjointCommit567) ([]DisjointResult, bool, error) {
 	if role <= 0 || operationKey == "" || len(request) == 0 {
 		return nil, false, fmt.Errorf("invalid disjoint identity")
 	}
@@ -115,6 +115,14 @@ func (s *Store) DisjointEquipmentOnce(ctx context.Context, role int64, operation
 	}
 	if err := addArmoryTx(ctx, tx, role, grouped); err != nil {
 		return nil, false, err
+	}
+	if len(expert) > 1 {
+		return nil, false, fmt.Errorf("invalid expert disjoint changes")
+	}
+	if len(expert) == 1 {
+		if err := applyExpertDisjoint567(ctx, tx, role, expert[0]); err != nil {
+			return nil, false, err
+		}
 	}
 	raw, err := json.Marshal(rows)
 	if err != nil {

@@ -24,7 +24,7 @@ type skillMaterialUse struct {
 // Keep debit and pass progress on the same rule: practice casts and free
 // event casts never spend cubes and therefore never count as cube spending.
 func freeSkillMaterials(scene *tutorial.Session) bool {
-	return scene != nil && (scene.Dungeon.TrainingRoom ||
+	return scene != nil && (scene.Training || scene.Dungeon.TrainingRoom ||
 		scene.Dungeon.ID == catalog.DestinyDungeonID || scene.Dungeon.ID == catalog.Destiny3DungeonID)
 }
 

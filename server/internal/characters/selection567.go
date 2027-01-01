@@ -18,9 +18,11 @@ func (s *Store) UseSelection567(ctx context.Context, role int64, slot uint16, bo
 		return empty, nil, fmt.Errorf("invalid December selection")
 	}
 	switch box {
+	case 490720121:
+		ok = def.MinimumLevel == 100 && def.Kind != "[weapon]"
 	case 490044487:
 		ok = def.MinimumLevel == 100
-	case 490044728:
+	case 490043200, 490044728:
 		ok = def.MinimumLevel == 115 && def.Kind != "[weapon]"
 	case 490044738:
 		ok = def.MinimumLevel == 115 && (def.Kind == "[ring]" || def.Kind == "[amulet]" || def.Kind == "[wrist]")
@@ -67,7 +69,7 @@ func (s *Store) UseSelection567(ctx context.Context, role int64, slot uint16, bo
 	binary.LittleEndian.PutUint32(state[2:], it.Template)
 	binary.LittleEndian.PutUint16(state[11:], it.Durability)
 	state[187] = 2
-	if box != 490044487 {
+	if box != 490044487 && box != 490720121 {
 		state[123] = 0x80
 	}
 	if _, err = tx.ExecContext(ctx, "INSERT INTO item_growth(item_id,character_id,state,updated_at) VALUES(?,?,?,?)", it.ID, role, state[:], now.UTC().Format(time.RFC3339Nano)); err != nil {

@@ -18,7 +18,8 @@ func (s *Store) openOrderLoot(ctx context.Context) error {
  character_id INTEGER NOT NULL, run TEXT NOT NULL, object INTEGER NOT NULL,
  payload TEXT NOT NULL, destination INTEGER NOT NULL DEFAULT 0,
  PRIMARY KEY(character_id,run,object));
- CREATE INDEX IF NOT EXISTS order_unclaimed ON order_ground(character_id, destination);`)
+ CREATE INDEX IF NOT EXISTS order_unclaimed ON order_ground(character_id, destination);
+ CREATE TABLE IF NOT EXISTS order_omen_progress(character_id INTEGER PRIMARY KEY,coupon1 INTEGER NOT NULL,coupon2 INTEGER NOT NULL,coupon3 INTEGER NOT NULL,coupon4 INTEGER NOT NULL, clears INTEGER NOT NULL,first_obtained INTEGER NOT NULL);`)
 	return err
 }
 
@@ -30,6 +31,17 @@ type orderGroundItem struct {
 }
 
 func (s *Store) RecordOrderDrops(ctx context.Context, role int64, run string, first uint32, items []MailAttachment, road ...*catalog.PrimevalRoad) error {
+	return s.recordOrderDrops(ctx, role, run, first, items, nil, nil, road...)
+}
+func (s *Store) RecordOrderOmenDrops(ctx context.Context, role int64, run string, first uint32, items []MailAttachment, omen *catalog.OrderOmenDecision) ([]Item, error) {
+	var grants []Item
+	err := s.recordOrderDrops(ctx, role, run, first, items, omen, &grants)
+	if err != nil {
+		return nil, err
+	}
+	return grants, nil
+}
+func (s *Store) recordOrderDrops(ctx context.Context, role int64, run string, first uint32, items []MailAttachment, omen *catalog.OrderOmenDecision, grants *[]Item, road ...*catalog.PrimevalRoad) error {
 	if role <= 0 || run == "" || first == 0 || len(items) == 0 || len(items) > 255 || uint64(first)+uint64(len(items)) > 1<<32 {
 		return fmt.Errorf("invalid order drop identity")
 	}
@@ -38,6 +50,21 @@ func (s *Store) RecordOrderDrops(ctx context.Context, role int64, run string, fi
 		return err
 	}
 	defer tx.Rollback()
+	if omen != nil {
+		before, err := loadOrderOmen(ctx, tx, role)
+		if err != nil {
+			return err
+		}
+		if before != omen.Before || omen.After.Clears != before.Clears+1 ||
+			(omen.Rewards != [4]uint32{} && (omen.Rewards != before.Held || omen.After.Held != [4]uint32{})) {
+			return fmt.Errorf("stale order omen")
+		}
+		h := omen.After.Held
+		_, err = tx.ExecContext(ctx, `INSERT INTO order_omen_progress(character_id,coupon1,coupon2,coupon3,coupon4,clears,first_obtained) VALUES(?,?,?,?,?,?,?) ON CONFLICT(character_id) DO UPDATE SET coupon1=excluded.coupon1,coupon2=excluded.coupon2,coupon3=excluded.coupon3,coupon4=excluded.coupon4,clears=excluded.clears,first_obtained=excluded.first_obtained`, role, h[0], h[1], h[2], h[3], omen.After.Clears, omen.After.First)
+		if err != nil {
+			return err
+		}
+	}
 	for n, a := range items {
 		if a.Template == 0 || a.Count == 0 || a.Avatar || a.Space != 0 || a.Equipment && a.Count != 1 {
 			return fmt.Errorf("invalid order reward")
@@ -58,6 +85,39 @@ func (s *Store) RecordOrderDrops(ctx context.Context, role int64, run string, fi
 		_, err = tx.ExecContext(ctx, `INSERT INTO order_ground(character_id,run,object,payload) VALUES(?,?,?,?)`, role, run, first+uint32(n), string(b))
 		if err != nil {
 			return err
+		}
+	}
+	if omen != nil {
+		used, err := usedBagSlots(ctx, tx, role)
+		if err != nil {
+			return err
+		}
+		for n, id := range omen.Rewards {
+			if id == 0 {
+				continue
+			}
+			a := MailAttachment{Template: id, Kind: "[booster]", Count: 1, StackLimit: 1}
+			payload, err := json.Marshal(orderGroundItem{MailAttachment: a})
+			if err != nil {
+				return err
+			}
+			object := first + uint32(len(items)) + uint32(n)
+			if object < first {
+				return fmt.Errorf("omen receipt overflow")
+			}
+			var dest int
+			lo, hi, _ := StackableSlotRange(a.Kind)
+			item, err := placeStackable(ctx, tx, role, id, 1, 1, lo, hi, used)
+			if err == nil {
+				dest = 1
+				*grants = append(*grants, item)
+			} else if err.Error() != "consumable bag full" {
+				return err
+			}
+			_, err = tx.ExecContext(ctx, `INSERT INTO order_ground(character_id,run,object,payload,destination) VALUES(?,?,?,?,?)`, role, run, object, string(payload), dest)
+			if err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
@@ -208,4 +268,31 @@ func (s *Store) RecoverOrderDrops(ctx context.Context, role int64, run string) (
 		}
 	}
 	return sent, pending, err
+}
+
+type orderOmenQuerier interface {
+	QueryRowContext(context.Context, string, ...any) *sql.Row
+}
+
+func loadOrderOmen(ctx context.Context, q orderOmenQuerier, role int64) (catalog.OrderOmenProgress, error) {
+	var p catalog.OrderOmenProgress
+	err := q.QueryRowContext(ctx, `SELECT coupon1,coupon2,coupon3,coupon4,clears,first_obtained FROM order_omen_progress WHERE character_id=?`, role).Scan(&p.Held[0], &p.Held[1], &p.Held[2], &p.Held[3], &p.Clears, &p.First)
+	if err != sql.ErrNoRows {
+		return p, err
+	}
+	var exists int
+	if err = q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='legacy_character_endkeeper_progress'`).Scan(&exists); err != nil {
+		return p, err
+	}
+	if exists == 0 {
+		return p, nil
+	}
+	err = q.QueryRowContext(ctx, `SELECT coupon1,coupon2,coupon3,coupon4,free_entry_clears,first_omen_obtained FROM legacy_character_endkeeper_progress WHERE character_id=?`, role).Scan(&p.Held[0], &p.Held[1], &p.Held[2], &p.Held[3], &p.Clears, &p.First)
+	if err == sql.ErrNoRows {
+		err = nil
+	}
+	return p, err
+}
+func (s *Store) LoadOrderOmen(ctx context.Context, role int64) (catalog.OrderOmenProgress, error) {
+	return loadOrderOmen(ctx, s.db, role)
 }

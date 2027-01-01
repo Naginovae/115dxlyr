@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-func testVaultRules() catalog.AccountVaultRules {
-	return catalog.AccountVaultRules{Minimum: 60, Tiers: []catalog.AccountVaultTier{
+func testVaultRules() catalog.CNVaultRules {
+	return catalog.CNVaultRules{Minimum: 60, Tiers: []catalog.CNVaultTier{
 		{Slots: 1, GoldLimit: 10000000, Cost: 100000},
 		{Slots: 8, GoldLimit: 100000000, Cost: 2000000},
 		{Slots: 16, GoldLimit: 150000000, Commodity: 100534, Template: 2681921},

@@ -588,7 +588,7 @@ func (g Gameplay) RollMonsterRewardsInDungeon(m Monster, difficulty byte, includ
 // the public DeathPackets entry point. Production callers pass nil and keep
 // the crypto random source.
 func (g Gameplay) RollMonsterRewardsInDungeonWithRandom(m Monster, difficulty byte, includeGold bool, d Dungeon, rnd OrdinaryRandom) ([]OrdinaryReward, error) {
-	if d.EntryFatigue != 0 && hasSection(d.Source.Cells, "[exclude monster random drop]") {
+	if (d.EntryFatigue != 0 || d.SeaRoute567()) && hasSection(d.Source.Cells, "[exclude monster random drop]") {
 		if !includeGold {
 			return nil, nil
 		}

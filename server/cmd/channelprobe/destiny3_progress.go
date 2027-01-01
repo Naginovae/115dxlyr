@@ -100,6 +100,8 @@ type destiny3Run struct {
 	scene           *tutorial.Session
 	rules           *destiny3Rules
 	combat          gamewire.Destiny3Combat
+	effects         catalog.Destiny3Effects567
+	scalar567       bool
 	key             string
 	boards          [5][2]byte
 	seen            [5]uint16

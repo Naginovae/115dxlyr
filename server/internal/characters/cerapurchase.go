@@ -1,9 +1,11 @@
 package characters
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 )
 
@@ -132,11 +134,54 @@ func (s *Store) PurchaseShopProduct(ctx context.Context, role int64, price, gold
 	if e != nil {
 		return 0, granted, e
 	}
+	var quotaAccount string
+	var quotaPayload []byte
+	restricted := def.NativeQuota != nil || def.SeasonQuota != nil
+	if restricted {
+		if origin == "" || len(origin) > 180 {
+			return 0, granted, fmt.Errorf("missing limited cash purchase identity")
+		}
+		if _, e = tx.ExecContext(ctx, cashQuotaSchema); e != nil {
+			return 0, granted, e
+		}
+		if e = tx.QueryRowContext(ctx, "SELECT account FROM characters WHERE id=? AND account<>'' AND account NOT LIKE 'deleted:%'", role).Scan(&quotaAccount); e != nil {
+			return 0, granted, e
+		}
+		quotaPayload, e = json.Marshal(struct {
+			Price, Gold, Count uint32
+			Def                ItemPlacement
+			Bonuses            []ShopBonus
+		}{price, gold, count, def, bonuses})
+		if e != nil {
+			return 0, granted, e
+		}
+		var p []byte
+		var result string
+		var balance uint32
+		e = tx.QueryRowContext(ctx, "SELECT payload,result,balance FROM cash_native_purchase_receipt WHERE account=? AND role=? AND origin=?", quotaAccount, role, origin).Scan(&p, &result, &balance)
+		if e == nil {
+			if !bytes.Equal(p, quotaPayload) {
+				return 0, granted, fmt.Errorf("limited cash purchase replay conflict")
+			}
+			if e = json.Unmarshal([]byte(result), &granted); e != nil {
+				return 0, granted, e
+			}
+			return balance, granted, tx.Commit()
+		}
+		if e != sql.ErrNoRows {
+			return 0, granted, e
+		}
+	}
 	if e = tx.QueryRowContext(ctx, s.ceraReadSQL(), account).Scan(&cera); e != nil {
 		return 0, granted, e
 	}
 	if cera < price {
 		return 0, granted, fmt.Errorf("cera insufficient: have %d want %d", cera, price)
+	}
+	if def.NativeQuota != nil {
+		if e = def.NativeQuota.reserve(ctx, tx, role); e != nil {
+			return 0, granted, e
+		}
 	}
 	if def.SeasonQuota != nil {
 		if e = def.SeasonQuota.reserve(ctx, tx, role, count); e != nil {
@@ -188,12 +233,22 @@ func (s *Store) PurchaseShopProduct(ctx context.Context, role int64, price, gold
 			return 0, granted, e
 		}
 	}
+	if restricted {
+		raw, e := json.Marshal(granted)
+		if e != nil {
+			return 0, granted, e
+		}
+		if _, e = tx.ExecContext(ctx, "INSERT INTO cash_native_purchase_receipt VALUES(?,?,?,?,?,?)", quotaAccount, role, origin, quotaPayload, string(raw), cera-price); e != nil {
+			return 0, granted, e
+		}
+	}
 	return cera - price, granted, tx.Commit()
 }
 
 // ItemPlacement 是"落位"需要的最小信息,由调用方按当前 PVF 解析后传入。
 type ItemPlacement struct {
-	VaultCommodity uint32 // server-quoted CN storage upgrade, applied on purchase
+	VaultCommodity uint32 // server-quoted storage upgrade
+	NativeQuota    *NativeCashQuota
 	SeasonQuota    *SeasonQuota567
 	Template       uint32
 	Stackable      bool

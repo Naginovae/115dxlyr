@@ -31,7 +31,7 @@ func consumeMedicine(ctx context.Context, tx *sql.Tx, role int64, slot uint16, t
 
 // The CN client applies the HP/MP or stat change after the CMD44 success.
 // Only the inventory and the script's shared cooldown live on the server.
-func (s *Store) UseShopMedicine(ctx context.Context, role int64, slot uint16, rule catalog.ShopMedicine, now time.Time) (Item, error) {
+func (s *Store) UseShopMedicine(ctx context.Context, role int64, slot uint16, rule catalog.ShopMedicine, now time.Time, use ...NightmareRecoveryUse) (Item, error) {
 	// Mana juice is explicitly cooldown-free. Danjin's non-refreshable
 	// timer lives on the channel session and expires on character change.
 	untimed := rule.Template == catalog.ManaJuice && rule.RecoveryEffect == 1119 ||
@@ -67,6 +67,9 @@ func (s *Store) UseShopMedicine(ctx context.Context, role int64, slot uint16, ru
 	}
 	item, err := consumeMedicine(ctx, tx, role, slot, rule.Template)
 	if err != nil {
+		return Item{}, err
+	}
+	if err = recordNightmareRecovery(ctx, tx, role, use); err != nil {
 		return Item{}, err
 	}
 	return item, tx.Commit()

@@ -8,8 +8,7 @@ import (
 )
 
 const (
-	AccountVaultSpace byte = 12
-	SecondVaultSpace  byte = 49
+	SecondVaultSpace byte = 49
 	// The CN mall starts with the 24 -> 40 product. The legacy 8 -> 24
 	// commodity is absent. Only enable the 24-slot floor for the CN client.
 	cnVaultFloor = 24
@@ -19,9 +18,13 @@ func IsVaultSpace(space byte) bool {
 	return space == VaultSpace || space == SecondVaultSpace || space == AccountVaultSpace
 }
 
-func (s *Store) ConfigureVaultCN(rules catalog.AccountVaultRules, scripts *catalog.UpgradeTicketCatalog) {
+func (s *Store) ConfigureVaultCN(rules catalog.CNVaultRules, scripts *catalog.UpgradeTicketCatalog) {
 	s.vaultRules = &rules
 	s.vaultScripts = scripts
+}
+
+func (s *Store) ConfigureMigratedVaultCN(rules *catalog.AccountVaultRules, lookup func(uint32) (catalog.Item, bool)) {
+	s.nativeVaultRules, s.nativeVaultLookup = rules, lookup
 }
 
 type VaultPage struct {
@@ -64,14 +67,17 @@ func (s *Store) vaultAddress(ctx context.Context, tx *sql.Tx, role int64, space 
 		e := tx.QueryRowContext(ctx, "SELECT slots FROM second_vaults WHERE character_id=?", role).Scan(&v.slots)
 		return v, e
 	case AccountVaultSpace:
+		if s.nativeVaultRules != nil {
+			return v, fmt.Errorf("migrated account vault requires canonical handler")
+		}
 		account, e := accountForCera(ctx, tx, role)
 		if e != nil {
 			return v, e
 		}
-		if _, e = tx.ExecContext(ctx, "INSERT INTO account_vaults(account) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM account_vaults WHERE account=?)", account, account); e != nil {
+		if _, e = tx.ExecContext(ctx, "INSERT INTO cn_account_vaults(account) SELECT ? WHERE NOT EXISTS (SELECT 1 FROM cn_account_vaults WHERE account=?)", account, account); e != nil {
 			return v, e
 		}
-		e = tx.QueryRowContext(ctx, "SELECT -id,slots,gold FROM account_vaults WHERE account=?", account).Scan(&v.owner, &v.slots, &v.gold)
+		e = tx.QueryRowContext(ctx, "SELECT -id,slots,gold FROM cn_account_vaults WHERE account=?", account).Scan(&v.owner, &v.slots, &v.gold)
 		if e == nil && v.owner >= 0 {
 			return v, fmt.Errorf("无效账号金库")
 		}
@@ -82,6 +88,10 @@ func (s *Store) vaultAddress(ctx context.Context, tx *sql.Tx, role int64, space 
 
 func (s *Store) VaultPage(ctx context.Context, role int64, space byte) (VaultPage, error) {
 	page := VaultPage{Space: space}
+	if space == AccountVaultSpace && s.nativeVaultRules != nil {
+		v, e := s.AccountVault(ctx, role, s.nativeVaultRules, s.nativeVaultLookup)
+		return VaultPage{Space: space, Capacity: v.Capacity, Gold: v.Gold, Items: v.Items}, e
+	}
 	if !IsVaultSpace(space) {
 		return page, fmt.Errorf("unknown vault")
 	}
@@ -129,7 +139,13 @@ func (s *Store) VaultPage(ctx context.Context, role int64, space byte) (VaultPag
 			return page, fmt.Errorf("invalid vault %d slot %d", space, it.Slot)
 		}
 	}
-	return page, tx.Commit()
+	if e = tx.Commit(); e != nil {
+		return page, e
+	}
+	if space != AccountVaultSpace {
+		e = s.OverlayAccountVaultStacks(ctx, role, page.Items)
+	}
+	return page, e
 }
 
 func (s *Store) accountTier(slots uint16) (int, error) {
@@ -150,9 +166,24 @@ func (s *Store) accountTier(slots uint16) (int, error) {
 // Only one payment method can authorize a tier: the normal button (gold or
 // materials), its matching cash shop commodity, or a verified upgrade ticket.
 func (s *Store) upgradeAccountVault(ctx context.Context, tx *sql.Tx, role int64, create bool, commodity uint32, ticket bool) (uint16, error) {
-	v, e := s.vaultAddress(ctx, tx, role, AccountVaultSpace)
-	if e != nil {
-		return 0, e
+	var v vaultAddress
+	var account string
+	var e error
+	if s.nativeVaultRules != nil {
+		account, e = s.accountVaultPrepare(ctx, tx, role, s.nativeVaultRules, s.nativeVaultLookup)
+		if e != nil {
+			return 0, e
+		}
+		native, err := readAccountVault(ctx, tx, account)
+		if err != nil {
+			return 0, err
+		}
+		v.slots = native.Capacity
+	} else {
+		v, e = s.vaultAddress(ctx, tx, role, AccountVaultSpace)
+		if e != nil {
+			return 0, e
+		}
 	}
 	i, e := s.accountTier(v.slots)
 	if e != nil {
@@ -195,7 +226,13 @@ func (s *Store) upgradeAccountVault(ctx context.Context, tx *sql.Tx, role int64,
 			}
 		}
 	}
-	if _, e = tx.ExecContext(ctx, "UPDATE account_vaults SET slots=? WHERE id=?", t.Slots, -v.owner); e != nil {
+	if account != "" {
+		if _, e = tx.ExecContext(ctx, "UPDATE account_vaults SET slots=? WHERE account=? AND slots=?", t.Slots, account, v.slots); e != nil {
+			return 0, e
+		}
+		return t.Slots, nil
+	}
+	if _, e = tx.ExecContext(ctx, "UPDATE cn_account_vaults SET slots=? WHERE id=?", t.Slots, -v.owner); e != nil {
 		return 0, e
 	}
 	return t.Slots, nil
@@ -253,7 +290,7 @@ func (s *Store) AccountVaultCommand(ctx context.Context, role int64, cmd uint16,
 		if n, err := res.RowsAffected(); err != nil || n != 1 {
 			return fmt.Errorf("角色金币不足或超过持有上限")
 		}
-		if _, e = tx.ExecContext(ctx, "UPDATE account_vaults SET gold=? WHERE id=?", newGold, -v.owner); e != nil {
+		if _, e = tx.ExecContext(ctx, "UPDATE cn_account_vaults SET gold=? WHERE id=?", newGold, -v.owner); e != nil {
 			return e
 		}
 	default:

@@ -20,6 +20,7 @@ type CNDisjoint struct {
 	journal               map[uint32][]int32
 	recycled              map[string][]DisjointReward
 	excluded              map[uint32]bool
+	primerPieces          *PrimerPieces567
 }
 
 type disjointPool struct {
@@ -166,6 +167,14 @@ func NewCNDisjoint(a *pvf.Archive) (*CNDisjoint, error) {
 	}
 	if err = c.specials(cells); err != nil {
 		return nil, err
+	}
+	// Older script packs lack the primer collection entirely. A present
+	// current script is parsed strictly; malformed source is not ignored.
+	if _, e := a.Tokens(primerPiecePath567); e == nil {
+		c.primerPieces, err = ImportPrimerPieces567(a)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return c, nil
 }
@@ -483,6 +492,14 @@ func (c *CNDisjoint) roll(item Item, state []byte, registration bool, draw func(
 	}
 	if !bound && g.sub != nil {
 		soul(g.sub[rarity])
+	}
+	// Physical, non-journal-generated primers yield the exact piece
+	// defined in primercollection.cos in addition to existing materials.
+	// The earlier journal-only and recycled-source exits stay unchanged.
+	if piece, ok, err := c.primerPieces.Reward(item, rarity); err != nil {
+		return nil, err
+	} else if ok {
+		out = append(out, piece)
 	}
 	return out, nil
 }

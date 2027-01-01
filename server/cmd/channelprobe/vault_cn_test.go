@@ -22,7 +22,7 @@ func TestVaultCNLoginAndNativeCommands(t *testing.T) {
 	if e = s.OpenQuests(ctx); e != nil {
 		t.Fatal(e)
 	}
-	s.ConfigureVaultCN(catalog.AccountVaultRules{Minimum: 1, Tiers: []catalog.AccountVaultTier{{Slots: 1, GoldLimit: 10000000, Cost: 100000}, {Slots: 8, GoldLimit: 100000000, Cost: 2000000}}}, nil)
+	s.ConfigureVaultCN(catalog.CNVaultRules{Minimum: 1, Tiers: []catalog.CNVaultTier{{Slots: 1, GoldLimit: 10000000, Cost: 100000}, {Slots: 8, GoldLimit: 100000000, Cost: 2000000}}}, nil)
 	r, e := s.Create(ctx, "Storage", 0, make([]byte, 10))
 	if e != nil {
 		t.Fatal(e)
